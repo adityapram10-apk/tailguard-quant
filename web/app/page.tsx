@@ -45,7 +45,7 @@ export default function HomePage() {
         strategy: "momentum_breakout",
         cohort: "all",
         trade_size_usd: 2500,
-        entry_return_pct: 3.0,
+        entry_return_pct: 1.5,
         hold_hours: 12,
       }),
       fetchTrending(),

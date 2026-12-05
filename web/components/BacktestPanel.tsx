@@ -25,7 +25,7 @@ export function BacktestPanel({
   const [strategy, setStrategy] = useState("momentum_breakout");
   const [cohort, setCohort] = useState("all");
   const [tradeSize, setTradeSize] = useState(2500);
-  const [entryPct, setEntryPct] = useState(3.0);
+  const [entryPct, setEntryPct] = useState(1.5);
   const [holdHours, setHoldHours] = useState(12);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

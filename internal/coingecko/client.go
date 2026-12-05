@@ -151,16 +151,16 @@ func (c *Client) FetchMegafilterPools(ctx context.Context, opts MegafilterOpts) 
 		q.Set("sort", opts.Sort)
 	}
 	if opts.ReserveUSDMin > 0 {
-		q.Set("reserve_usd_min", strconv.FormatFloat(opts.ReserveUSDMin, 'f', -1, 64))
+		q.Set("reserve_in_usd_min", strconv.FormatFloat(opts.ReserveUSDMin, 'f', -1, 64))
 	}
 	if opts.ReserveUSDMax > 0 {
-		q.Set("reserve_usd_max", strconv.FormatFloat(opts.ReserveUSDMax, 'f', -1, 64))
+		q.Set("reserve_in_usd_max", strconv.FormatFloat(opts.ReserveUSDMax, 'f', -1, 64))
 	}
 	if opts.Volume24hMin > 0 {
-		q.Set("volume_24h_usd_min", strconv.FormatFloat(opts.Volume24hMin, 'f', -1, 64))
+		q.Set("h24_volume_usd_min", strconv.FormatFloat(opts.Volume24hMin, 'f', -1, 64))
 	}
 	if opts.PoolAgeMinHrs > 0 {
-		q.Set("pool_age_min", strconv.Itoa(opts.PoolAgeMinHrs))
+		q.Set("pool_created_hour_min", strconv.Itoa(opts.PoolAgeMinHrs))
 	}
 	if opts.Page > 0 {
 		q.Set("page", strconv.Itoa(opts.Page))

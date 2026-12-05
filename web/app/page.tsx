@@ -17,6 +17,7 @@ import { MarketsTable } from "@/components/MarketsTable";
 import { BacktestPanel } from "@/components/BacktestPanel";
 import { BasisScanner } from "@/components/BasisScanner";
 import { TelemetryPanel } from "@/components/TelemetryPanel";
+import { TokenIntelDrawer } from "@/components/TokenIntelDrawer";
 
 type ViewKey = "markets" | "basis" | "backtest" | "distressed" | "telemetry";
 
@@ -27,6 +28,7 @@ export default function HomePage() {
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
   const [btSummary, setBtSummary] = useState<BacktestComparison | null>(null);
   const [walletPubkey, setWalletPubkey] = useState<string | null>(null);
+  const [selectedPool, setSelectedPool] = useState<PoolWithSpark | null>(null);
 
   const loadAll = async () => {
     const [pRes, bRes, tRes, btRes] = await Promise.allSettled([
@@ -311,14 +313,14 @@ export default function HomePage() {
           <MarketsTable
             pools={pools}
             filterStatus="all"
-            onSelectBacktest={() => setView("backtest")}
+            onSelectPool={(p) => setSelectedPool(p)}
           />
         )}
         {view === "distressed" && (
           <MarketsTable
             pools={pools}
             filterStatus="distressed"
-            onSelectBacktest={() => setView("backtest")}
+            onSelectPool={(p) => setSelectedPool(p)}
           />
         )}
         {view === "basis" && (
@@ -333,6 +335,12 @@ export default function HomePage() {
           <TelemetryPanel data={telemetry} onSynced={loadAll} />
         )}
       </main>
+
+      <TokenIntelDrawer
+        pool={selectedPool}
+        onClose={() => setSelectedPool(null)}
+        onJumpBasis={() => setView("basis")}
+      />
 
       <footer className="border-t border-[#222531] py-5 mt-8">
         <div className="max-w-[1380px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#808a9d]">

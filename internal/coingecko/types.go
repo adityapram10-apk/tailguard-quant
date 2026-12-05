@@ -73,9 +73,36 @@ type VenueTicker struct {
 }
 
 type WalletPnLSummary struct {
-	Address           string         `json:"address"`
-	TotalRealizedUSD  float64        `json:"total_realized_usd"`
-	TotalUnrealizedUSD float64       `json:"total_unrealized_usd"`
-	WinRatePct        float64        `json:"win_rate_pct"`
-	RawSummary        map[string]any `json:"raw_summary,omitempty"`
+	Address            string         `json:"address"`
+	TotalRealizedUSD   float64        `json:"total_realized_usd"`
+	TotalUnrealizedUSD float64        `json:"total_unrealized_usd"`
+	WinRatePct         float64        `json:"win_rate_pct"`
+	RawSummary         map[string]any `json:"raw_summary,omitempty"`
+}
+
+type TokenHolder struct {
+	Rank       int     `json:"rank"`
+	Address    string  `json:"address"`
+	Label      string  `json:"label,omitempty"`
+	Amount     float64 `json:"amount"`
+	Percentage float64 `json:"percentage"`
+	ValueUSD   float64 `json:"value_usd"`
+}
+
+type TopTrader struct {
+	Address        string  `json:"address"`
+	RealizedPnLUSD float64 `json:"realized_pnl_usd"`
+	AvgBuyUSD      float64 `json:"avg_buy_usd"`
+	AvgSellUSD     float64 `json:"avg_sell_usd"`
+	BuyCount       int     `json:"buy_count"`
+	SellCount      int     `json:"sell_count"`
+}
+
+type TokenTrade struct {
+	Timestamp string  `json:"timestamp"`
+	PoolDex   string  `json:"pool_dex"`
+	TxHash    string  `json:"tx_hash"`
+	Wallet    string  `json:"wallet"`
+	Kind      string  `json:"kind"` // buy | sell
+	VolumeUSD float64 `json:"volume_usd"`
 }

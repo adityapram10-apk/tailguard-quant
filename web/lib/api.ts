@@ -117,6 +117,52 @@ export interface PoolWithSpark {
   sparkline: number[];
 }
 
+export interface TokenIntelResponse {
+  mint: string;
+  pool: PoolWithSpark;
+  signal: {
+    alpha_score: number;
+    verdict: "STRONG_BUY" | "ACCUMULATE" | "WATCH" | "AVOID_TRAP";
+    top10_concentration_pct: number;
+    buy_pressure_pct: number;
+    buy_volume_usd: number;
+    sell_volume_usd: number;
+    max_safe_order_usd: number;
+    action_reasons: string[];
+  };
+  top_holders: {
+    rank: number;
+    address: string;
+    label?: string;
+    amount: number;
+    percentage: number;
+    value_usd: number;
+  }[];
+  top_traders: {
+    address: string;
+    realized_pnl_usd: number;
+    avg_buy_usd: number;
+    avg_sell_usd: number;
+    buy_count: number;
+    sell_count: number;
+  }[];
+  recent_trades: {
+    timestamp: string;
+    pool_dex: string;
+    tx_hash: string;
+    wallet: string;
+    kind: string;
+    volume_usd: number;
+  }[];
+}
+
+export async function fetchTokenIntel(mint: string): Promise<TokenIntelResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/token/${encodeURIComponent(mint)}/intel`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `Intel HTTP ${res.status}`);
+  return data;
+}
+
 export async function fetchPools(cohort = "all"): Promise<{
   count: number;
   pools: PoolWithSpark[];

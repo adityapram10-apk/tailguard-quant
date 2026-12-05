@@ -48,6 +48,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/pools", s.handlePools)
 	mux.HandleFunc("POST /api/v1/backtest", s.handleBacktest)
 	mux.HandleFunc("GET /api/v1/basis", s.handleBasis)
+	mux.HandleFunc("GET /api/v1/token/{mint}/intel", s.handleTokenIntel)
 	mux.HandleFunc("GET /api/v1/wallet/{address}/risk", s.handleWalletRisk)
 	mux.HandleFunc("POST /api/v1/sync", s.handleSync)
 	mux.HandleFunc("POST /api/v1/solana/swap-tx", s.handleSwapTx)
@@ -122,6 +123,9 @@ func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 			"GET /api/v3/onchain/pools/megafilter",
 			"GET /api/v3/onchain/networks/solana/pools/{address}/ohlcv/hour?include_empty_intervals=true",
 			"GET /api/v3/onchain/networks/solana/tokens/{address}/info",
+			"GET /api/v3/onchain/networks/solana/tokens/{address}/top_holders",
+			"GET /api/v3/onchain/networks/solana/tokens/{address}/top_traders",
+			"GET /api/v3/onchain/networks/solana/tokens/{address}/trades",
 			"GET /api/v3/coins/{id}/tickers",
 			"GET /api/v3/onchain/wallets/{address}/pnl",
 			"GET /api/v3/key",
@@ -261,6 +265,101 @@ func (s *Server) handleBasis(w http.ResponseWriter, r *http.Request) {
 		"count":          len(opps),
 		"opportunities":  opps,
 		"attribution":    "Data by CoinGecko API",
+	})
+}
+
+func (s *Server) handleTokenIntel(w http.ResponseWriter, r *http.Request) {
+	mint := strings.TrimSpace(r.PathValue("mint"))
+	if !solana.ValidatePubkey(mint) {
+		writeErr(w, http.StatusBadRequest, "invalid Solana token mint address")
+		return
+	}
+
+	pools, _ := s.repo.ListPools(r.Context(), "all")
+	var matched coingecko.PoolRecord
+	for _, p := range pools {
+		if p.BaseMint == mint {
+			matched = p
+			break
+		}
+	}
+	if matched.BaseMint == "" {
+		matched.BaseMint = mint
+		matched.BaseSymbol = "TOKEN"
+		matched.Status = "active"
+	}
+
+	var (
+		holders []coingecko.TokenHolder
+		traders []coingecko.TopTrader
+		trades  []coingecko.TokenTrade
+		safety  solana.MintSafety
+		rpcOK   bool
+		wg      sync.WaitGroup
+	)
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	if s.cg != nil && s.cg.HasKey() {
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			if h, err := s.cg.FetchTopHolders(ctx, mint); err == nil {
+				holders = h
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if tr, err := s.cg.FetchTopTraders(ctx, mint); err == nil {
+				traders = tr
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if td, err := s.cg.FetchTokenTrades(ctx, mint); err == nil {
+				trades = td
+			}
+		}()
+	}
+
+	if s.inspector != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if sf, err := s.inspector.CheckMintSafety(ctx, mint); err == nil {
+				safety = sf
+				rpcOK = true
+			}
+		}()
+	}
+	wg.Wait()
+
+	mintSafe := true
+	freezeSafe := true
+	if rpcOK {
+		mintSafe = safety.MintAuthoritySafe
+		freezeSafe = safety.FreezeAuthoritySafe
+	}
+
+	signal := quant.EvaluateTokenSignal(quant.SignalInput{
+		Pool:                matched,
+		Holders:             holders,
+		Traders:             traders,
+		Trades:              trades,
+		MintAuthoritySafe:   mintSafe,
+		FreezeAuthoritySafe: freezeSafe,
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mint":            mint,
+		"pool":            matched,
+		"signal":          signal,
+		"top_holders":     holders,
+		"top_traders":     traders,
+		"recent_trades":   trades,
+		"on_chain_safety": map[string]any{"checked": rpcOK, "mint_authority_safe": mintSafe, "freeze_authority_safe": freezeSafe},
+		"attribution":     "Data by CoinGecko API",
 	})
 }
 

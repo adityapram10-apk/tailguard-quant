@@ -38,11 +38,11 @@ function fmtPrice(p: number): string {
 export function MarketsTable({
   pools,
   filterStatus,
-  onSelectBacktest,
+  onSelectPool,
 }: {
   pools: PoolWithSpark[];
   filterStatus: "all" | "active" | "distressed";
-  onSelectBacktest: () => void;
+  onSelectPool: (pool: PoolWithSpark) => void;
 }) {
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<"volume" | "reserve" | "change" | "gt">("volume");
@@ -128,7 +128,7 @@ export function MarketsTable({
               return (
                 <tr
                   key={p.pool_address}
-                  onClick={onSelectBacktest}
+                  onClick={() => onSelectPool(p)}
                   className="hover:bg-[#1e2130] transition cursor-pointer"
                 >
                   <td className="py-3.5 pl-5 pr-2 text-xs text-[#808a9d]">{idx + 1}</td>

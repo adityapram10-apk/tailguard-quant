@@ -387,6 +387,117 @@ func (c *Client) FetchWalletPnL(ctx context.Context, walletAddr string) (*Wallet
 	}, nil
 }
 
+func (c *Client) FetchTopHolders(ctx context.Context, mintAddr string) ([]TokenHolder, error) {
+	path := fmt.Sprintf("/onchain/networks/solana/tokens/%s/top_holders", url.PathEscape(mintAddr))
+	var resp struct {
+		Data struct {
+			Attributes struct {
+				Holders []struct {
+					Rank       int     `json:"rank"`
+					Address    string  `json:"address"`
+					Label      *string `json:"label"`
+					Amount     string  `json:"amount"`
+					Percentage string  `json:"percentage"`
+					Value      string  `json:"value"`
+				} `json:"holders"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if err := c.getJSON(ctx, path, 2*time.Minute, &resp); err != nil {
+		return nil, err
+	}
+	out := make([]TokenHolder, 0, len(resp.Data.Attributes.Holders))
+	for _, h := range resp.Data.Attributes.Holders {
+		if len(out) >= 15 {
+			break
+		}
+		lbl := ""
+		if h.Label != nil {
+			lbl = *h.Label
+		}
+		out = append(out, TokenHolder{
+			Rank:       h.Rank,
+			Address:    h.Address,
+			Label:      lbl,
+			Amount:     parseFloat(h.Amount),
+			Percentage: parseFloat(h.Percentage),
+			ValueUSD:   parseFloat(h.Value),
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) FetchTopTraders(ctx context.Context, mintAddr string) ([]TopTrader, error) {
+	path := fmt.Sprintf("/onchain/networks/solana/tokens/%s/top_traders", url.PathEscape(mintAddr))
+	var resp struct {
+		Data struct {
+			Attributes struct {
+				Traders []struct {
+					Address        string `json:"address"`
+					RealizedPnLUSD string `json:"realized_pnl_usd"`
+					AvgBuyUSD      string `json:"average_buy_price_usd"`
+					AvgSellUSD     string `json:"average_sell_price_usd"`
+					BuyCount       int    `json:"total_buy_count"`
+					SellCount      int    `json:"total_sell_count"`
+				} `json:"traders"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if err := c.getJSON(ctx, path, 2*time.Minute, &resp); err != nil {
+		return nil, err
+	}
+	out := make([]TopTrader, 0, len(resp.Data.Attributes.Traders))
+	for _, tr := range resp.Data.Attributes.Traders {
+		if len(out) >= 10 {
+			break
+		}
+		out = append(out, TopTrader{
+			Address:        tr.Address,
+			RealizedPnLUSD: parseFloat(tr.RealizedPnLUSD),
+			AvgBuyUSD:      parseFloat(tr.AvgBuyUSD),
+			AvgSellUSD:     parseFloat(tr.AvgSellUSD),
+			BuyCount:       tr.BuyCount,
+			SellCount:      tr.SellCount,
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) FetchTokenTrades(ctx context.Context, mintAddr string) ([]TokenTrade, error) {
+	path := fmt.Sprintf("/onchain/networks/solana/tokens/%s/trades", url.PathEscape(mintAddr))
+	var resp struct {
+		Data []struct {
+			Attributes struct {
+				PoolDex        string `json:"pool_dex"`
+				BlockTimestamp string `json:"block_timestamp"`
+				TxHash         string `json:"tx_hash"`
+				TxFromAddress  string `json:"tx_from_address"`
+				Kind           string `json:"kind"`
+				VolumeInUSD    string `json:"volume_in_usd"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if err := c.getJSON(ctx, path, 30*time.Second, &resp); err != nil {
+		return nil, err
+	}
+	out := make([]TokenTrade, 0, len(resp.Data))
+	for _, item := range resp.Data {
+		if len(out) >= 25 {
+			break
+		}
+		a := item.Attributes
+		out = append(out, TokenTrade{
+			Timestamp: a.BlockTimestamp,
+			PoolDex:   a.PoolDex,
+			TxHash:    a.TxHash,
+			Wallet:    a.TxFromAddress,
+			Kind:      strings.ToLower(a.Kind),
+			VolumeUSD: parseFloat(a.VolumeInUSD),
+		})
+	}
+	return out, nil
+}
+
 func parseFloat(s string) float64 {
 	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	if err != nil {

@@ -273,6 +273,14 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	canonicalCoinID := map[string]string{
+		"wrapped-solana":                  "solana",
+		"ethereum-wormhole":               "ethereum",
+		"wrapped-btc-wormhole":            "bitcoin",
+		"coinbase-wrapped-btc":            "bitcoin",
+		"omnibridge-bridged-zcash-solana": "zcash",
+	}
+
 	all := append(survivors, distressed...)
 	syncedCandles := 0
 	for i := range all {
@@ -280,6 +288,9 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 		if info, err := s.cg.FetchTokenInfo(ctx, p.BaseMint); err == nil && info != nil {
 			p.GTScore = info.GTScore
 			p.CoinGeckoCoinID = info.CoingeckoID
+			if canonical, ok := canonicalCoinID[p.CoinGeckoCoinID]; ok {
+				p.CoinGeckoCoinID = canonical
+			}
 			if info.Symbol != "" {
 				p.BaseSymbol = info.Symbol
 			}

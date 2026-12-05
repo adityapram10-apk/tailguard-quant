@@ -58,6 +58,15 @@ func main() {
 		log.Fatalf("fetch distressed: %v", err)
 	}
 
+	// Canonical CEX coin IDs for wrapped/bridged Solana assets so cross-venue basis compares against deep global CEX VWAP.
+	canonicalCoinID := map[string]string{
+		"wrapped-solana":                  "solana",
+		"ethereum-wormhole":               "ethereum",
+		"wrapped-btc-wormhole":            "bitcoin",
+		"coinbase-wrapped-btc":            "bitcoin",
+		"omnibridge-bridged-zcash-solana": "zcash",
+	}
+
 	allPools := make([]coingecko.PoolRecord, 0, len(survivors)+len(distressed))
 	seen := make(map[string]bool)
 	for _, p := range append(survivors, distressed...) {
@@ -66,10 +75,12 @@ func main() {
 		}
 		seen[p.PoolAddress] = true
 
-		// Enrich with CoinGecko token info (gt_score + coingecko_coin_id)
 		if info, err := client.FetchTokenInfo(ctx, p.BaseMint); err == nil && info != nil {
 			p.GTScore = info.GTScore
 			p.CoinGeckoCoinID = info.CoingeckoID
+			if canonical, ok := canonicalCoinID[p.CoinGeckoCoinID]; ok {
+				p.CoinGeckoCoinID = canonical
+			}
 			if info.Symbol != "" {
 				p.BaseSymbol = info.Symbol
 			}

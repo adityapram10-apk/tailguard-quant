@@ -136,9 +136,45 @@ func (s *Server) handlePools(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	series, _ := s.repo.LoadCohortSeries(r.Context(), cohort)
+
+	type poolWithSpark struct {
+		coingecko.PoolRecord
+		Change24hPct float64   `json:"change_24h_pct"`
+		Sparkline    []float64 `json:"sparkline"`
+	}
+
+	enriched := make([]poolWithSpark, 0, len(pools))
+	for _, p := range pools {
+		item := poolWithSpark{PoolRecord: p}
+		if ps, ok := series[p.PoolAddress]; ok && len(ps.Candles) >= 2 {
+			cs := ps.Candles
+			last := cs[len(cs)-1].Close
+			idx24 := len(cs) - 25
+			if idx24 < 0 {
+				idx24 = 0
+			}
+			prev24 := cs[idx24].Close
+			if prev24 > 0 && last > 0 {
+				item.Change24hPct = math.Round(((last-prev24)/prev24)*10000) / 100
+			}
+			// Sample up to 24 evenly spaced close prices for 7d sparkline
+			step := max(len(cs)/24, 1)
+			spark := make([]float64, 0, 25)
+			for i := 0; i < len(cs); i += step {
+				spark = append(spark, cs[i].Close)
+			}
+			if len(spark) == 0 || spark[len(spark)-1] != last {
+				spark = append(spark, last)
+			}
+			item.Sparkline = spark
+		}
+		enriched = append(enriched, item)
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"count": len(pools),
-		"pools": pools,
+		"count": len(enriched),
+		"pools": enriched,
 	})
 }
 

@@ -99,6 +99,33 @@ export interface TelemetryData {
   endpoints_used: string[];
 }
 
+export interface PoolWithSpark {
+  pool_address: string;
+  dex_id: string;
+  base_mint: string;
+  base_symbol: string;
+  pool_name: string;
+  coingecko_coin_id: string;
+  asset_class: string;
+  price_usd: number;
+  reserve_usd: number;
+  peak_reserve_usd: number;
+  volume_24h_usd: number;
+  status: string;
+  gt_score: number;
+  change_24h_pct: number;
+  sparkline: number[];
+}
+
+export async function fetchPools(cohort = "all"): Promise<{
+  count: number;
+  pools: PoolWithSpark[];
+}> {
+  const res = await fetch(`${API_BASE}/api/v1/pools?cohort=${encodeURIComponent(cohort)}`);
+  if (!res.ok) throw new Error(`Pools HTTP ${res.status}`);
+  return res.json();
+}
+
 export async function runBacktest(payload: {
   strategy: string;
   cohort: string;

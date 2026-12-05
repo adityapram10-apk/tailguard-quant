@@ -128,6 +128,11 @@ func TestTelemetryHandler_NeverExposesAPIKey(t *testing.T) {
 	if strings.Contains(rec.Body.String(), secret) {
 		t.Fatalf("telemetry endpoint leaked API key!")
 	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		rec.Header().Get("X-Frame-Options") != "DENY" ||
+		rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("missing required OWASP security headers on telemetry: %+v", rec.Header())
+	}
 }
 
 func TestBacktestAndBasisEndpoints_EndToEnd(t *testing.T) {

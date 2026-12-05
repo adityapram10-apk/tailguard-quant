@@ -376,7 +376,7 @@ func (c *Client) FetchCoinTickers(ctx context.Context, coinID string) ([]VenueTi
 }
 
 func (c *Client) FetchWalletPnL(ctx context.Context, walletAddr string) (*WalletPnLSummary, error) {
-	path := fmt.Sprintf("/onchain/wallets/%s/pnl", url.PathEscape(walletAddr))
+	path := fmt.Sprintf("/onchain/wallets/%s/pnl?networks=solana", url.PathEscape(walletAddr))
 	var raw map[string]any
 	if err := c.getJSON(ctx, path, 60*time.Second, &raw); err != nil {
 		return nil, err

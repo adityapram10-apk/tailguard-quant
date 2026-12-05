@@ -74,6 +74,14 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Action-Version, X-Blockchain-Ids")
 		w.Header().Set("Access-Control-Expose-Headers", "X-Action-Version, X-Blockchain-Ids")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if strings.HasPrefix(r.URL.Path, "/api/v1/telemetry") ||
+			strings.HasPrefix(r.URL.Path, "/api/v1/wallet/") ||
+			strings.HasPrefix(r.URL.Path, "/api/v1/solana/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		if r.Method == http.MethodOptions && !strings.HasPrefix(r.URL.Path, "/api/actions/") && r.URL.Path != "/actions.json" {
 			w.WriteHeader(http.StatusOK)
 			return

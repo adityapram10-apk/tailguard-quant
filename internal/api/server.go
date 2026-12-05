@@ -179,7 +179,7 @@ func (s *Server) handleBasis(w http.ResponseWriter, r *http.Request) {
 		}
 		tks := s.repo.GetReferenceTickers(r.Context(), p.CoinGeckoCoinID)
 		if len(tks) == 0 && s.cg != nil && s.cg.HasKey() && !skipRPC {
-			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			if fetched, err := s.cg.FetchCoinTickers(ctx, p.CoinGeckoCoinID); err == nil && len(fetched) > 0 {
 				tks = fetched
 				_ = s.repo.UpsertReferenceTickers(r.Context(), p.CoinGeckoCoinID, fetched)
@@ -189,23 +189,34 @@ func (s *Server) handleBasis(w http.ResponseWriter, r *http.Request) {
 		if len(tks) == 0 {
 			continue
 		}
-
-		snap := quant.AssetVenueSnapshot{
+		inputs = append(inputs, quant.AssetVenueSnapshot{
 			Pool:                p,
 			Tickers:             tks,
 			MintAuthoritySafe:   true,
 			FreezeAuthoritySafe: true,
-		}
-		if !skipRPC && s.inspector != nil && solana.ValidatePubkey(p.BaseMint) {
-			ctx, cancel := context.WithTimeout(r.Context(), 2500*time.Millisecond)
-			if safety, err := s.inspector.CheckMintSafety(ctx, p.BaseMint); err == nil {
-				snap.MintAuthoritySafe = safety.MintAuthoritySafe
-				snap.FreezeAuthoritySafe = safety.FreezeAuthoritySafe
-				snap.OnChainChecked = true
+		})
+	}
+
+	if !skipRPC && s.inspector != nil && len(inputs) > 0 {
+		rpcCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		var wg sync.WaitGroup
+		for idx := range inputs {
+			mint := inputs[idx].Pool.BaseMint
+			if !solana.ValidatePubkey(mint) {
+				continue
 			}
-			cancel()
+			wg.Add(1)
+			go func(i int, m string) {
+				defer wg.Done()
+				if safety, err := s.inspector.CheckMintSafety(rpcCtx, m); err == nil {
+					inputs[i].MintAuthoritySafe = safety.MintAuthoritySafe
+					inputs[i].FreezeAuthoritySafe = safety.FreezeAuthoritySafe
+					inputs[i].OnChainChecked = true
+				}
+			}(idx, mint)
 		}
-		inputs = append(inputs, snap)
+		wg.Wait()
+		cancel()
 	}
 
 	opps := quant.ComputeBasisOpportunities(inputs, tradeUSD)

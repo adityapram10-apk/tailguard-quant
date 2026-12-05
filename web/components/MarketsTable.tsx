@@ -41,7 +41,7 @@ export function MarketsTable({
   onSelectPool,
 }: {
   pools: PoolWithSpark[];
-  filterStatus: "all" | "active" | "distressed";
+  filterStatus: "all" | "active" | "distressed" | "rwa";
   onSelectPool: (pool: PoolWithSpark) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -51,6 +51,7 @@ export function MarketsTable({
     .filter((p) => {
       if (filterStatus === "active" && p.status !== "active") return false;
       if (filterStatus === "distressed" && p.status === "active") return false;
+      if (filterStatus === "rwa" && p.asset_class !== "tokenized_rwa") return false;
       if (!query.trim()) return true;
       const q = query.toLowerCase();
       return (
@@ -143,6 +144,11 @@ export function MarketsTable({
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-semibold text-white">{p.base_symbol}</span>
+                          {p.asset_class === "tokenized_rwa" && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-400/15 text-amber-300 font-bold uppercase">
+                              RWA
+                            </span>
+                          )}
                           <span className="text-[11px] px-1.5 py-0.5 rounded bg-[#222531] text-[#a1a7bb] uppercase">
                             {p.dex_id}
                           </span>

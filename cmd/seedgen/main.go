@@ -58,6 +58,15 @@ func main() {
 		log.Fatalf("fetch distressed: %v", err)
 	}
 
+	// 3. Tokenized Stocks, ETFs & Gold RWAs on Solana (xStocks + Gold)
+	rwaQueries := []string{"TSLAx", "NVDAx", "AAPLx", "SPYx", "XAUT", "PAXG"}
+	rwaPools := make([]coingecko.PoolRecord, 0, len(rwaQueries))
+	for _, rq := range rwaQueries {
+		if found, err := client.SearchSolanaPools(ctx, rq, "tokenized_rwa"); err == nil && len(found) > 0 {
+			rwaPools = append(rwaPools, found[0])
+		}
+	}
+
 	// Canonical CEX coin IDs for wrapped/bridged Solana assets so cross-venue basis compares against deep global CEX VWAP.
 	canonicalCoinID := map[string]string{
 		"wrapped-solana":                  "solana",
@@ -67,9 +76,14 @@ func main() {
 		"omnibridge-bridged-zcash-solana": "zcash",
 	}
 
-	allPools := make([]coingecko.PoolRecord, 0, len(survivors)+len(distressed))
+	combined := make([]coingecko.PoolRecord, 0, len(survivors)+len(distressed)+len(rwaPools))
+	combined = append(combined, rwaPools...)
+	combined = append(combined, survivors...)
+	combined = append(combined, distressed...)
+
+	allPools := make([]coingecko.PoolRecord, 0, len(combined))
 	seen := make(map[string]bool)
-	for _, p := range append(survivors, distressed...) {
+	for _, p := range combined {
 		if seen[p.PoolAddress] {
 			continue
 		}

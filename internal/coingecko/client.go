@@ -263,6 +263,81 @@ func (c *Client) FetchMegafilterPools(ctx context.Context, opts MegafilterOpts) 
 	return out, nil
 }
 
+func (c *Client) SearchSolanaPools(ctx context.Context, query, assetClass string) ([]PoolRecord, error) {
+	path := fmt.Sprintf("/onchain/search/pools?query=%s&network=solana", url.QueryEscape(query))
+	var resp struct {
+		Data []struct {
+			ID         string `json:"id"`
+			Attributes struct {
+				Address           string `json:"address"`
+				Name              string `json:"name"`
+				BaseTokenPriceUSD string `json:"base_token_price_usd"`
+				ReserveInUSD      string `json:"reserve_in_usd"`
+				PoolCreatedAt     string `json:"pool_created_at"`
+				VolumeUSD         struct {
+					H24 string `json:"h24"`
+				} `json:"volume_usd"`
+			} `json:"attributes"`
+			Relationships struct {
+				Dex struct {
+					Data struct {
+						ID string `json:"id"`
+					} `json:"data"`
+				} `json:"dex"`
+				BaseToken struct {
+					Data struct {
+						ID string `json:"id"`
+					} `json:"data"`
+				} `json:"base_token"`
+				QuoteToken struct {
+					Data struct {
+						ID string `json:"id"`
+					} `json:"data"`
+				} `json:"quote_token"`
+			} `json:"relationships"`
+		} `json:"data"`
+	}
+	if err := c.getJSON(ctx, path, 5*time.Minute, &resp); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	out := make([]PoolRecord, 0, len(resp.Data))
+	for _, item := range resp.Data {
+		addr := item.Attributes.Address
+		if addr == "" {
+			addr = strings.TrimPrefix(item.ID, "solana_")
+		}
+		reserve := parseFloat(item.Attributes.ReserveInUSD)
+		vol := parseFloat(item.Attributes.VolumeUSD.H24)
+		price := parseFloat(item.Attributes.BaseTokenPriceUSD)
+		createdAt, _ := time.Parse(time.RFC3339, item.Attributes.PoolCreatedAt)
+		if createdAt.IsZero() {
+			createdAt = now.Add(-30 * 24 * time.Hour)
+		}
+		sym := strings.TrimSpace(strings.Split(item.Attributes.Name, "/")[0])
+		if sym == "" {
+			sym = query
+		}
+		out = append(out, PoolRecord{
+			PoolAddress:    addr,
+			DexID:          item.Relationships.Dex.Data.ID,
+			BaseMint:       strings.TrimPrefix(item.Relationships.BaseToken.Data.ID, "solana_"),
+			QuoteMint:      strings.TrimPrefix(item.Relationships.QuoteToken.Data.ID, "solana_"),
+			BaseSymbol:     sym,
+			PoolName:       item.Attributes.Name,
+			AssetClass:     assetClass,
+			PoolCreatedAt:  createdAt,
+			PriceUSD:       price,
+			ReserveUSD:     reserve,
+			PeakReserveUSD: reserve,
+			Volume24hUSD:   vol,
+			Status:         "active",
+			UpdatedAt:      now,
+		})
+	}
+	return out, nil
+}
+
 func (c *Client) FetchPoolOHLCV(ctx context.Context, poolAddr, timeframe string, aggregate, limit int) ([]Candle, error) {
 	if timeframe == "" {
 		timeframe = "hour"

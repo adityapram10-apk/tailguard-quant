@@ -22,7 +22,7 @@ import { TelemetryPanel } from "@/components/TelemetryPanel";
 import { TokenIntelDrawer } from "@/components/TokenIntelDrawer";
 import { WalletModal } from "@/components/WalletModal";
 
-type ViewKey = "markets" | "basis" | "backtest" | "distressed" | "telemetry";
+type ViewKey = "markets" | "rwa" | "basis" | "backtest" | "distressed" | "telemetry";
 
 export default function HomePage() {
   const [view, setView] = useState<ViewKey>("markets");
@@ -69,6 +69,7 @@ export default function HomePage() {
   };
 
   const distressedPools = pools.filter((p) => p.status !== "active");
+  const rwaPools = pools.filter((p) => p.asset_class === "tokenized_rwa");
   const topBasis = basisOpps.slice(0, 3);
   const totalVol24h = pools.reduce((acc, p) => acc + p.volume_24h_usd, 0);
 
@@ -316,6 +317,7 @@ export default function HomePage() {
           {(
             [
               ["markets", `All Solana Pools (${pools.length})`],
+              ["rwa", `Tokenized Stocks & Gold (${rwaPools.length})`],
               ["basis", `Cross-Venue Basis (${basisOpps.length})`],
               ["backtest", "Survivorship Backtester"],
               ["distressed", `Distressed / Rugs (${distressedPools.length})`],
@@ -341,6 +343,13 @@ export default function HomePage() {
           <MarketsTable
             pools={pools}
             filterStatus="all"
+            onSelectPool={(p) => setSelectedPool(p)}
+          />
+        )}
+        {view === "rwa" && (
+          <MarketsTable
+            pools={pools}
+            filterStatus="rwa"
             onSelectPool={(p) => setSelectedPool(p)}
           />
         )}

@@ -1,0 +1,14 @@
+# Secrets & local environment (NEVER COMMIT)
+.env
+.env.*
+!.env.example
+
+# Build & runtime artifacts
+bin/
+dist/
+web/.next/
+web/node_modules/
+web/out/
+*.log
+.DS_Store
+coverage.out

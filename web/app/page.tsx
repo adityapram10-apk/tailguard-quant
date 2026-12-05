@@ -8,9 +8,11 @@ import {
   fetchBasis,
   fetchPools,
   fetchTelemetry,
+  fetchTrending,
   PoolWithSpark,
   runBacktest,
   TelemetryData,
+  TrendingCoin,
 } from "@/lib/api";
 import { CoinGeckoBadge } from "@/components/CoinGeckoBadge";
 import { MarketsTable } from "@/components/MarketsTable";
@@ -18,6 +20,7 @@ import { BacktestPanel } from "@/components/BacktestPanel";
 import { BasisScanner } from "@/components/BasisScanner";
 import { TelemetryPanel } from "@/components/TelemetryPanel";
 import { TokenIntelDrawer } from "@/components/TokenIntelDrawer";
+import { WalletModal } from "@/components/WalletModal";
 
 type ViewKey = "markets" | "basis" | "backtest" | "distressed" | "telemetry";
 
@@ -27,11 +30,14 @@ export default function HomePage() {
   const [basisOpps, setBasisOpps] = useState<BasisOpportunity[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
   const [btSummary, setBtSummary] = useState<BacktestComparison | null>(null);
+  const [trending, setTrending] = useState<TrendingCoin[]>([]);
+  const [lastUpdated, setLastUpdated] = useState<string>("");
   const [walletPubkey, setWalletPubkey] = useState<string | null>(null);
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [selectedPool, setSelectedPool] = useState<PoolWithSpark | null>(null);
 
   const loadAll = async () => {
-    const [pRes, bRes, tRes, btRes] = await Promise.allSettled([
+    const [pRes, bRes, tRes, btRes, trRes] = await Promise.allSettled([
       fetchPools("all"),
       fetchBasis(1000),
       fetchTelemetry(),
@@ -42,11 +48,16 @@ export default function HomePage() {
         entry_return_pct: 3.0,
         hold_hours: 12,
       }),
+      fetchTrending(),
     ]);
     if (pRes.status === "fulfilled") setPools(pRes.value.pools || []);
     if (bRes.status === "fulfilled") setBasisOpps(bRes.value.opportunities || []);
     if (tRes.status === "fulfilled") setTelemetry(tRes.value);
     if (btRes.status === "fulfilled") setBtSummary(btRes.value);
+    if (trRes.status === "fulfilled") setTrending(trRes.value.coins || []);
+    setLastUpdated(
+      new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
+    );
   };
 
   useEffect(() => {
@@ -54,17 +65,7 @@ export default function HomePage() {
   }, []);
 
   const connectWallet = async () => {
-    const provider = (
-      window as unknown as {
-        solana?: { connect: () => Promise<{ publicKey: { toString: () => string } }> };
-      }
-    ).solana;
-    if (!provider) {
-      alert("Install Phantom or Solflare browser extension to sign Solana transactions.");
-      return;
-    }
-    const resp = await provider.connect();
-    setWalletPubkey(resp.publicKey.toString());
+    setWalletModalOpen(true);
   };
 
   const distressedPools = pools.filter((p) => p.status !== "active");
@@ -102,6 +103,7 @@ export default function HomePage() {
               <strong className="text-[#16c784]">
                 {telemetry?.config.mode || "LIVE_ANALYST"}
               </strong>
+              {lastUpdated && <span className="ml-2 text-[#808a9d]">· Updated {lastUpdated}</span>}
             </span>
           </div>
           <CoinGeckoBadge compact />
@@ -176,6 +178,32 @@ export default function HomePage() {
               </p>
             </div>
           </div>
+
+          {/* CoinGecko Live Trending Pulse Strip */}
+          {trending.length > 0 && (
+            <div className="rounded-xl border border-[#222531] bg-[#171924] px-4 py-2.5 flex items-center gap-3 overflow-x-auto whitespace-nowrap">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-400 shrink-0">
+                <Flame className="w-3.5 h-3.5" /> CoinGecko Trending
+              </span>
+              <div className="flex items-center gap-2.5 text-xs font-num">
+                {trending.slice(0, 6).map((c) => {
+                  const up = c.change_24h_pct >= 0;
+                  return (
+                    <span
+                      key={c.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0d1421] border border-[#222531] px-2.5 py-1"
+                    >
+                      <span className="font-bold text-white">{c.symbol}</span>
+                      <span className={up ? "text-[#16c784]" : "text-[#ea3943]"}>
+                        {up ? "+" : ""}
+                        {c.change_24h_pct.toFixed(1)}%
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* 3 CoinMarketCap-style Highlight Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -340,6 +368,14 @@ export default function HomePage() {
         pool={selectedPool}
         onClose={() => setSelectedPool(null)}
         onJumpBasis={() => setView("basis")}
+      />
+
+      <WalletModal
+        open={walletModalOpen}
+        connectedPubkey={walletPubkey}
+        onClose={() => setWalletModalOpen(false)}
+        onConnected={(pk) => setWalletPubkey(pk)}
+        onDisconnect={() => setWalletPubkey(null)}
       />
 
       <footer className="border-t border-[#222531] py-5 mt-8">

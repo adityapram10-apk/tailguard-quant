@@ -48,6 +48,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/pools", s.handlePools)
 	mux.HandleFunc("POST /api/v1/backtest", s.handleBacktest)
 	mux.HandleFunc("GET /api/v1/basis", s.handleBasis)
+	mux.HandleFunc("GET /api/v1/trending", s.handleTrending)
 	mux.HandleFunc("GET /api/v1/token/{mint}/intel", s.handleTokenIntel)
 	mux.HandleFunc("GET /api/v1/wallet/{address}/risk", s.handleWalletRisk)
 	mux.HandleFunc("POST /api/v1/sync", s.handleSync)
@@ -265,6 +266,30 @@ func (s *Server) handleBasis(w http.ResponseWriter, r *http.Request) {
 		"count":          len(opps),
 		"opportunities":  opps,
 		"attribution":    "Data by CoinGecko API",
+	})
+}
+
+func (s *Server) handleTrending(w http.ResponseWriter, r *http.Request) {
+	if s.cg == nil || !s.cg.HasKey() {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"coins":      []coingecko.TrendingCoin{},
+			"updated_at": time.Now().UTC().Format(time.RFC3339),
+		})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+	defer cancel()
+	coins, err := s.cg.FetchTrending(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"coins":      []coingecko.TrendingCoin{},
+			"updated_at": time.Now().UTC().Format(time.RFC3339),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"coins":      coins,
+		"updated_at": time.Now().UTC().Format(time.RFC3339),
 	})
 }
 

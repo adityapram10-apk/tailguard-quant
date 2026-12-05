@@ -106,3 +106,13 @@ type TokenTrade struct {
 	Kind      string  `json:"kind"` // buy | sell
 	VolumeUSD float64 `json:"volume_usd"`
 }
+
+type TrendingCoin struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	Symbol       string  `json:"symbol"`
+	Thumb        string  `json:"thumb"`
+	MarketCapRank int    `json:"market_cap_rank"`
+	PriceUSD     float64 `json:"price_usd"`
+	Change24hPct float64 `json:"change_24h_pct"`
+}

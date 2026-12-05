@@ -1,9 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Play } from "lucide-react";
 import { BacktestComparison, runBacktest } from "@/lib/api";
 import { EquityChart } from "./EquityChart";
+
+function fmtTradeTime(iso: string): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
 
 export function BacktestPanel({
   onResult,
@@ -40,14 +52,17 @@ export function BacktestPanel({
   };
 
   useEffect(() => {
-    void execute();
+    const timer = setTimeout(() => {
+      void execute();
+    }, 200);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [strategy, cohort, tradeSize, entryPct, holdHours]);
 
   return (
     <div className="space-y-5">
-      {/* Compact CMC Control Bar */}
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-3 rounded-2xl border border-[#222531] bg-[#171924] p-4">
+      {/* Live Auto-Reactive Control Bar */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 rounded-2xl border border-[#222531] bg-[#171924] p-4">
         <div>
           <label className="block text-[11px] font-semibold text-[#808a9d] mb-1">Strategy</label>
           <select
@@ -100,7 +115,9 @@ export function BacktestPanel({
         </div>
 
         <div>
-          <label className="block text-[11px] font-semibold text-[#808a9d] mb-1">Hold (Hours)</label>
+          <label className="block text-[11px] font-semibold text-[#808a9d] mb-1">
+            Hold (Hours) {loading && <span className="text-[#6188ff] ml-1">· live</span>}
+          </label>
           <input
             type="number"
             min={1}
@@ -109,17 +126,6 @@ export function BacktestPanel({
             onChange={(e) => setHoldHours(Number(e.target.value) || 12)}
             className="w-full rounded-lg bg-[#222531] px-3 py-2 text-xs font-num font-semibold text-white outline-none focus:ring-1 focus:ring-[#3861fb]"
           />
-        </div>
-
-        <div className="flex items-end">
-          <button
-            onClick={execute}
-            disabled={loading}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#3861fb] hover:bg-[#4c72ff] text-white font-semibold px-4 py-2 text-xs transition disabled:opacity-50 cursor-pointer"
-          >
-            <Play className="w-3.5 h-3.5 fill-current" />
-            {loading ? "Running..." : "Simulate"}
-          </button>
         </div>
       </div>
 
@@ -189,10 +195,10 @@ export function BacktestPanel({
                 <thead className="border-b border-[#222531] text-[11px] uppercase text-[#808a9d]">
                   <tr>
                     <th className="py-3 pl-5 pr-3">Token</th>
+                    <th className="py-3 px-3">Buy → Sell Window</th>
                     <th className="py-3 px-3">Status</th>
                     <th className="py-3 px-3">Naive Visibility</th>
-                    <th className="py-3 px-3 text-right">Entry</th>
-                    <th className="py-3 px-3 text-right">Exit</th>
+                    <th className="py-3 px-3 text-right">Entry → Exit</th>
                     <th className="py-3 px-3 text-right">AMM Slippage</th>
                     <th className="py-3 pl-3 pr-5 text-right">Net Return</th>
                   </tr>
@@ -201,6 +207,9 @@ export function BacktestPanel({
                   {result.forensic_trades.slice(0, 15).map((tr, idx) => (
                     <tr key={`${tr.pool_address}-${idx}`} className="hover:bg-[#1e2130]">
                       <td className="py-3 pl-5 pr-3 font-bold text-white">{tr.symbol}</td>
+                      <td className="py-3 px-3 text-[11px] text-[#a1a7bb]">
+                        {fmtTradeTime(tr.entry_time)} → {fmtTradeTime(tr.exit_time)}
+                      </td>
                       <td className="py-3 px-3">
                         <span
                           className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
@@ -220,10 +229,7 @@ export function BacktestPanel({
                         )}
                       </td>
                       <td className="py-3 px-3 text-right text-[#cfd6e4]">
-                        ${tr.entry_price_usd.toPrecision(4)}
-                      </td>
-                      <td className="py-3 px-3 text-right text-[#cfd6e4]">
-                        ${tr.exit_price_usd.toPrecision(4)}
+                        ${tr.entry_price_usd.toPrecision(4)} → ${tr.exit_price_usd.toPrecision(4)}
                       </td>
                       <td className="py-3 px-3 text-right text-amber-300">
                         {tr.slippage_bps.toFixed(0)} bps

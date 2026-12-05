@@ -16,6 +16,17 @@ function fmtUSD(v: number): string {
   return `$${v.toFixed(2)}`;
 }
 
+function fmtRelTime(iso: string): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  const clock = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  if (diffSec < 60) return `${diffSec}s ago · ${clock}`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago · ${clock}`;
+  return `${Math.floor(diffSec / 3600)}h ago · ${clock}`;
+}
+
 export function TokenIntelDrawer({
   pool,
   onClose,
@@ -155,8 +166,8 @@ export function TokenIntelDrawer({
               </div>
             </div>
 
-            {/* Live Buy vs Sell Pressure Bar */}
-            <div className="rounded-2xl border border-[#222531] bg-[#171924] p-4 space-y-2">
+            {/* Live Buy vs Sell Pressure Bar + Timestamped Recent Tape */}
+            <div className="rounded-2xl border border-[#222531] bg-[#171924] p-4 space-y-3">
               <div className="flex items-center justify-between text-xs font-semibold">
                 <span className="inline-flex items-center gap-1.5 text-white">
                   <Activity className="w-4 h-4 text-[#3861fb]" /> Live On-Chain Buy vs Sell Flow
@@ -172,6 +183,52 @@ export function TokenIntelDrawer({
                   style={{ width: `${Math.min(100, Math.max(0, intel.signal.buy_pressure_pct))}%` }}
                 />
               </div>
+
+              {(intel.recent_trades?.length || 0) > 0 && (
+                <div className="pt-2 border-t border-[#222531] max-h-48 overflow-y-auto">
+                  <table className="w-full text-left text-[11px] font-num">
+                    <thead className="text-[10px] uppercase text-[#808a9d]">
+                      <tr>
+                        <th className="py-1.5">Time</th>
+                        <th className="py-1.5">Side</th>
+                        <th className="py-1.5 text-right">Amount</th>
+                        <th className="py-1.5 text-right">DEX / Tx</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#222531]/60">
+                      {intel.recent_trades.slice(0, 10).map((t, i) => (
+                        <tr key={`${t.tx_hash}-${i}`}>
+                          <td className="py-1.5 text-[#a1a7bb]">{fmtRelTime(t.timestamp)}</td>
+                          <td className="py-1.5">
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-bold uppercase text-[10px] ${
+                                t.kind === "buy"
+                                  ? "bg-[#16c784]/15 text-[#16c784]"
+                                  : "bg-[#ea3943]/15 text-[#ea3943]"
+                              }`}
+                            >
+                              {t.kind}
+                            </span>
+                          </td>
+                          <td className="py-1.5 text-right font-semibold text-white">
+                            {fmtUSD(t.volume_usd)}
+                          </td>
+                          <td className="py-1.5 text-right text-[#6188ff]">
+                            <a
+                              href={`https://solscan.io/tx/${t.tx_hash}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 hover:underline"
+                            >
+                              {t.pool_dex} <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
             {/* Top Whale Holders */}

@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { VersionedTransaction } from "@solana/web3.js";
-import { Check, Copy, ExternalLink, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
+import { Check, Copy, ExternalLink, ShieldCheck, ShieldOff } from "lucide-react";
 import {
   API_BASE,
   BasisOpportunity,
@@ -36,6 +36,14 @@ export function BasisScanner({ initialOpps, walletPubkey, onConnectWallet }: Pro
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void reload(tradeUSD);
+    }, 180);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tradeUSD]);
 
   const handleCopyBlink = (poolAddr: string) => {
     const blinkURL = `https://dial.to/?action=solana-action:${encodeURIComponent(
@@ -83,9 +91,10 @@ export function BasisScanner({ initialOpps, walletPubkey, onConnectWallet }: Pro
       <div className="rounded-2xl border border-[#222531] bg-[#171924] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">
           <div>
-            <div className="text-xs text-[#808a9d]">
-              Simulated Order Size:{" "}
+            <div className="text-xs text-[#808a9d] flex items-center gap-2">
+              <span>Simulated Order Size:</span>
               <span className="font-bold text-white font-num">${tradeUSD.toLocaleString()}</span>
+              {loading && <span className="text-[11px] text-[#6188ff]">Updating live...</span>}
             </div>
             <input
               type="range"
@@ -94,17 +103,9 @@ export function BasisScanner({ initialOpps, walletPubkey, onConnectWallet }: Pro
               step={250}
               value={tradeUSD}
               onChange={(e) => setTradeUSD(Number(e.target.value))}
-              className="w-56 accent-[#3861fb] mt-1"
+              className="w-64 accent-[#3861fb] mt-1.5 cursor-pointer"
             />
           </div>
-          <button
-            onClick={() => reload(tradeUSD)}
-            disabled={loading}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#3861fb] hover:bg-[#4c72ff] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            Recalculate Spreads
-          </button>
         </div>
         <div className="text-xs text-[#808a9d]">
           Comparing Solana DEX pools vs CoinGecko Global CEX VWAP

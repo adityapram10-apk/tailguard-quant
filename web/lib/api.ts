@@ -156,6 +156,25 @@ export interface TokenIntelResponse {
   }[];
 }
 
+export interface TrendingCoin {
+  id: string;
+  name: string;
+  symbol: string;
+  thumb: string;
+  market_cap_rank: number;
+  price_usd: number;
+  change_24h_pct: number;
+}
+
+export async function fetchTrending(): Promise<{
+  coins: TrendingCoin[];
+  updated_at: string;
+}> {
+  const res = await fetch(`${API_BASE}/api/v1/trending`);
+  if (!res.ok) throw new Error(`Trending HTTP ${res.status}`);
+  return res.json();
+}
+
 export async function fetchTokenIntel(mint: string): Promise<TokenIntelResponse> {
   const res = await fetch(`${API_BASE}/api/v1/token/${encodeURIComponent(mint)}/intel`);
   const data = await res.json();

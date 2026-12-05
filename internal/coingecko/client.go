@@ -498,6 +498,44 @@ func (c *Client) FetchTokenTrades(ctx context.Context, mintAddr string) ([]Token
 	return out, nil
 }
 
+func (c *Client) FetchTrending(ctx context.Context) ([]TrendingCoin, error) {
+	var resp struct {
+		Coins []struct {
+			Item struct {
+				ID            string `json:"id"`
+				Name          string `json:"name"`
+				Symbol        string `json:"symbol"`
+				Thumb         string `json:"thumb"`
+				MarketCapRank int    `json:"market_cap_rank"`
+				Data          struct {
+					Price             float64            `json:"price"`
+					PriceChangePct24h map[string]float64 `json:"price_change_percentage_24h"`
+				} `json:"data"`
+			} `json:"item"`
+		} `json:"coins"`
+	}
+	if err := c.getJSON(ctx, "/search/trending", 3*time.Minute, &resp); err != nil {
+		return nil, err
+	}
+	out := make([]TrendingCoin, 0, len(resp.Coins))
+	for _, entry := range resp.Coins {
+		if len(out) >= 8 {
+			break
+		}
+		it := entry.Item
+		out = append(out, TrendingCoin{
+			ID:            it.ID,
+			Name:          it.Name,
+			Symbol:        it.Symbol,
+			Thumb:         it.Thumb,
+			MarketCapRank: it.MarketCapRank,
+			PriceUSD:      it.Data.Price,
+			Change24hPct:  it.Data.PriceChangePct24h["usd"],
+		})
+	}
+	return out, nil
+}
+
 func parseFloat(s string) float64 {
 	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	if err != nil {

@@ -21,5 +21,6 @@ test("mandatory CoinGecko API attribution exists and no secret env var leaks in 
     assert.ok(fs.existsSync(f), `expected file ${f}`);
     const content = fs.readFileSync(f, "utf8");
     assert.doesNotMatch(content, /COINGECKO_API_KEY|CG_PRO_API_KEY|x-cg-pro-api-key/i, `frontend file ${f} must never reference API key`);
+    assert.doesNotMatch(content, /\balert\s*\(/, `frontend file ${f} must use custom modals instead of native browser alert()`);
   }
 });

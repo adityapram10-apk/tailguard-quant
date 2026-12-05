@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #080c12;
+  --panel: #0f151f;
+  --panel-2: #151e2c;
+  --border: #1f2b3d;
+  --text: #e6edf7;
+  --muted: #8b9bb4;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}

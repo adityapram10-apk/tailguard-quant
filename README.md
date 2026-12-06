@@ -25,13 +25,18 @@ Built for **Long Tail: A CoinGecko API Hackathon on Solana (Track 3 — Trading 
 - **Valkey (`8-alpine`):** Low-latency TTL cache protecting CoinGecko API call quotas.
 - **Next.js 15 Terminal (`web/`):** Institutional dark quant interface with dual equity curve comparison, forensic rug-casualty trade log, live basis scanner, wallet PnL lookup, and 1-click Solana Blink copy.
 
-### CoinGecko Analyst Endpoints Integrated
+### CoinGecko Analyst Endpoints Integrated (11 Endpoints)
 - `GET /api/v3/onchain/pools/megafilter` (active + distressed Solana long-tail cohorts)
+- `GET /api/v3/onchain/search/pools` (Solana Tokenized Stocks & Gold RWAs: `TSLAx`, `NVDAx`, `AAPLx`, `SPYx`, `XAUT`, `PAXG`)
 - `GET /api/v3/onchain/networks/solana/pools/{address}/ohlcv/hour?include_empty_intervals=true`
 - `GET /api/v3/onchain/networks/solana/tokens/{address}/info` (`gt_score` + `coingecko_coin_id`)
-- `GET /api/v3/coins/{id}/tickers` (global multi-venue USD reference prices)
-- `GET /api/v3/onchain/wallets/{address}/pnl` (Solana wallet PnL risk audit)
-- `GET /api/v3/key` (live API quota telemetry)
+- `GET /api/v3/onchain/networks/solana/tokens/{address}/top_holders` (Whale top-10 concentration radar)
+- `GET /api/v3/onchain/networks/solana/tokens/{address}/top_traders` (Smart-Money realized PnL leaderboard)
+- `GET /api/v3/onchain/networks/solana/tokens/{address}/trades` (Live Buy/Sell flow & timestamped tape)
+- `GET /api/v3/coins/{id}/tickers` (Global multi-venue USD reference VWAP)
+- `GET /api/v3/onchain/wallets/{address}/pnl?networks=solana` (Solana wallet PnL risk audit)
+- `GET /api/v3/search/trending` (Live CoinGecko market trending pulse)
+- `GET /api/v3/key` (Live API quota telemetry)
 
 ---
 

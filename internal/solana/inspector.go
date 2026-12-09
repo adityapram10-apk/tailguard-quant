@@ -23,12 +23,121 @@ const (
 	MainnetChainID  = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
 )
 
+// Token program owners. A mint owned by Token-2022 can carry extensions
+// that hand the issuer unilateral power over a holder's balance.
+const (
+	TokenProgramID     = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+	Token2022ProgramID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+)
+
+// DangerousExtensions are the Token-2022 extensions that make a position
+// non-exitable or seizable by the issuer. These veto execution.
+var DangerousExtensions = map[string]string{
+	"permanentDelegate":        "Permanent delegate can move or burn tokens from ANY wallet without consent",
+	"transferHook":             "Transfer hook can execute issuer code on every transfer and block exits",
+	"pausableConfig":           "Issuer can globally pause all transfers, trapping open positions",
+	"confidentialTransferMint": "Confidential transfers obscure true supply and flow",
+	"transferFeeConfig":        "Issuer-controlled transfer fee can be raised against open positions",
+	"defaultAccountState":      "New token accounts can be frozen by default on arrival",
+}
+
+// Risk levels, highest severity last.
+const (
+	RiskUnverified = "UNVERIFIED"
+	RiskSafe       = "SAFE"
+	RiskCaution    = "CAUTION"
+	RiskHigh       = "HIGH_RISK"
+)
+
 type MintSafety struct {
-	Mint                string `json:"mint"`
-	MintAuthoritySafe   bool   `json:"mint_authority_safe"`
-	FreezeAuthoritySafe bool   `json:"freeze_authority_safe"`
-	Decimals            int    `json:"decimals"`
-	Supply              string `json:"supply"`
+	Mint                string   `json:"mint"`
+	Checked             bool     `json:"checked"`
+	TokenProgram        string   `json:"token_program"`
+	MintAuthority       string   `json:"mint_authority,omitempty"`
+	FreezeAuthority     string   `json:"freeze_authority,omitempty"`
+	MintAuthoritySafe   bool     `json:"mint_authority_safe"`
+	FreezeAuthoritySafe bool     `json:"freeze_authority_safe"`
+	RiskyExtensions     []string `json:"risky_extensions"`
+	RiskLevel           string   `json:"risk_level"`
+	RiskReasons         []string `json:"risk_reasons"`
+	Decimals            int      `json:"decimals"`
+	Supply              string   `json:"supply"`
+}
+
+// Executable reports whether it is safe to build a swap for this mint.
+// Unverified is never treated as safe.
+func (m MintSafety) Executable() bool {
+	return m.Checked && m.RiskLevel == RiskSafe
+}
+
+func tokenProgramName(owner string) string {
+	switch owner {
+	case TokenProgramID:
+		return "spl-token"
+	case Token2022ProgramID:
+		return "token-2022"
+	default:
+		return "unknown"
+	}
+}
+
+// classifyMint turns raw mint account state into a risk verdict. Pure, so it
+// is directly unit-testable without touching the network.
+func classifyMint(mint, owner string, mintAuthority, freezeAuthority *string, extensions []string, decimals int, supply string) MintSafety {
+	out := MintSafety{
+		Mint:            mint,
+		Checked:         true,
+		TokenProgram:    tokenProgramName(owner),
+		Decimals:        decimals,
+		Supply:          supply,
+		RiskyExtensions: []string{},
+		RiskReasons:     []string{},
+	}
+	if mintAuthority != nil && *mintAuthority != "" {
+		out.MintAuthority = *mintAuthority
+	}
+	if freezeAuthority != nil && *freezeAuthority != "" {
+		out.FreezeAuthority = *freezeAuthority
+	}
+	out.MintAuthoritySafe = out.MintAuthority == ""
+	out.FreezeAuthoritySafe = out.FreezeAuthority == ""
+
+	for _, e := range extensions {
+		if desc, bad := DangerousExtensions[e]; bad {
+			out.RiskyExtensions = append(out.RiskyExtensions, e)
+			out.RiskReasons = append(out.RiskReasons, e+": "+desc)
+		}
+	}
+	if !out.MintAuthoritySafe {
+		out.RiskReasons = append(out.RiskReasons, "Mint authority still live — supply can be inflated at will")
+	}
+	if !out.FreezeAuthoritySafe {
+		out.RiskReasons = append(out.RiskReasons, "Freeze authority still live — your token account can be frozen")
+	}
+
+	switch {
+	case len(out.RiskyExtensions) > 0 || (!out.MintAuthoritySafe && !out.FreezeAuthoritySafe):
+		out.RiskLevel = RiskHigh
+	case !out.MintAuthoritySafe || !out.FreezeAuthoritySafe:
+		out.RiskLevel = RiskCaution
+	default:
+		out.RiskLevel = RiskSafe
+		out.RiskReasons = append(out.RiskReasons, "Mint and freeze authority both revoked, no issuer-control extensions present")
+	}
+	return out
+}
+
+// Unverified is the fail-closed default: an unreachable RPC never yields a
+// green badge.
+func Unverified(mint string) MintSafety {
+	return MintSafety{
+		Mint:            mint,
+		Checked:         false,
+		TokenProgram:    "unknown",
+		RiskyExtensions: []string{},
+		RiskLevel:       RiskUnverified,
+		RiskReasons:     []string{"Solana mainnet RPC did not confirm this mint — treated as unverified, not as safe"},
+	}
 }
 
 type JupiterQuote struct {
@@ -112,9 +221,13 @@ func (i *Inspector) CheckMintSafety(ctx context.Context, mint string) (MintSafet
 							MintAuthority   *string `json:"mintAuthority"`
 							FreezeAuthority *string `json:"freezeAuthority"`
 							Supply          string  `json:"supply"`
+							Extensions      []struct {
+								Extension string `json:"extension"`
+							} `json:"extensions"`
 						} `json:"info"`
 					} `json:"parsed"`
 				} `json:"data"`
+				Owner string `json:"owner"`
 			} `json:"value"`
 		} `json:"result"`
 	}
@@ -125,13 +238,19 @@ func (i *Inspector) CheckMintSafety(ctx context.Context, mint string) (MintSafet
 		return MintSafety{}, errors.New("mint account not found on solana rpc")
 	}
 	info := rpcResp.Result.Value.Data.Parsed.Info
-	out := MintSafety{
-		Mint:                mint,
-		MintAuthoritySafe:   info.MintAuthority == nil || *info.MintAuthority == "",
-		FreezeAuthoritySafe: info.FreezeAuthority == nil || *info.FreezeAuthority == "",
-		Decimals:            info.Decimals,
-		Supply:              info.Supply,
+	exts := make([]string, 0, len(info.Extensions))
+	for _, e := range info.Extensions {
+		exts = append(exts, e.Extension)
 	}
+	out := classifyMint(
+		mint,
+		rpcResp.Result.Value.Owner,
+		info.MintAuthority,
+		info.FreezeAuthority,
+		exts,
+		info.Decimals,
+		info.Supply,
+	)
 	if i.cache != nil {
 		if raw, err := json.Marshal(out); err == nil {
 			_ = i.cache.Set(ctx, cacheKey, raw, 10*time.Minute)

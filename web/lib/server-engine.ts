@@ -55,6 +55,16 @@ const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const WSOL_MINT = "So11111111111111111111111111111111111111112";
 export const SOLANA_MAINNET_CHAIN_ID = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 
+export const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+export const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const LIVE_TTL_MS = 45_000;
+const RPC_TTL_MS = 600_000;
+const RPC_TIMEOUT_MS = 6_000;
+const DUST_RESERVE_USD = 1_000;
+const OVERLAY_CACHE_KEY = "live:overlay:solana";
+// A venue quote this far from the cross-pool median is treated as broken.
+const OUTLIER_VETO_BPS = 150;
+
 let cachedSeed: SeedBundle | null = null;
 const ttlCache = new Map<string, { exp: number; data: unknown }>();
 let cacheHits = 0;
@@ -146,6 +156,309 @@ export async function cgGet<T>(apiPath: string, ttlMs = 60_000): Promise<T | nul
   });
 }
 
+/* ------------------------------------------------------------------ *
+ * LIVE LAYER 1 — CoinGecko on-chain pool overlay (real-time refresh)
+ * The gzipped seed bundle is the *point-in-time cohort* used for the
+ * survivorship-free backtest (it must stay frozen, that is the whole
+ * point). Spot state (price / reserve / 24h volume) is refreshed live
+ * from CoinGecko so the terminal never shows a stale tape.
+ * ------------------------------------------------------------------ */
+
+export interface LivePoolState {
+  price_usd: number;
+  reserve_usd: number;
+  volume_24h_usd: number;
+  change_24h_pct: number;
+  buys_24h: number;
+  sells_24h: number;
+}
+
+export interface LiveOverlay {
+  pools: Record<string, LivePoolState>;
+  refreshed_at: string;
+  pools_refreshed: number;
+  source: string;
+}
+
+let lastOverlay: LiveOverlay | null = null;
+
+function chunk<T>(arr: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
+function num(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+async function fetchLiveOverlay(): Promise<LiveOverlay> {
+  const seed = loadSeed();
+  const addrs = seed.pools.map((p) => p.pool_address).filter(Boolean);
+  const pools: Record<string, LivePoolState> = {};
+
+  const batches = chunk(addrs, 25);
+  const results = await Promise.allSettled(
+    batches.map((b) =>
+      cgGet<{
+        data?: Array<{
+          attributes?: {
+            address?: string;
+            base_token_price_usd?: string;
+            reserve_in_usd?: string;
+            volume_usd?: Record<string, string>;
+            price_change_percentage?: Record<string, string>;
+            transactions?: Record<string, { buys?: number; sells?: number }>;
+          };
+        }>;
+      }>(`/onchain/networks/solana/pools/multi/${b.join("%2C")}`, LIVE_TTL_MS)
+    )
+  );
+
+  for (const r of results) {
+    if (r.status !== "fulfilled" || !r.value?.data) continue;
+    for (const item of r.value.data) {
+      const a = item.attributes;
+      if (!a?.address) continue;
+      pools[a.address] = {
+        price_usd: num(a.base_token_price_usd),
+        reserve_usd: num(a.reserve_in_usd),
+        volume_24h_usd: num(a.volume_usd?.h24),
+        change_24h_pct: num(a.price_change_percentage?.h24),
+        buys_24h: num(a.transactions?.h24?.buys),
+        sells_24h: num(a.transactions?.h24?.sells),
+      };
+    }
+  }
+
+  const overlay: LiveOverlay = {
+    pools,
+    refreshed_at: new Date().toISOString(),
+    pools_refreshed: Object.keys(pools).length,
+    source: "GET /onchain/networks/solana/pools/multi/{addresses}",
+  };
+  if (overlay.pools_refreshed > 0) lastOverlay = overlay;
+  return overlay;
+}
+
+export async function getLiveOverlay(force = false): Promise<LiveOverlay | null> {
+  if (!getCGKey()) return null;
+  try {
+    if (force) ttlCache.delete(OVERLAY_CACHE_KEY);
+    return await cachedFetch(OVERLAY_CACHE_KEY, LIVE_TTL_MS, fetchLiveOverlay);
+  } catch {
+    // Never let a CoinGecko hiccup break the terminal: fall back to the
+    // last good overlay, and failing that to the frozen seed snapshot.
+    return lastOverlay;
+  }
+}
+
+/** Merge live spot state onto a frozen seed pool. */
+export function applyOverlay(p: SeedPool, ov: LiveOverlay | null) {
+  const live = ov?.pools[p.pool_address];
+  if (!live || live.price_usd <= 0) {
+    return { pool: p, is_live: false, live_change_24h_pct: null as number | null };
+  }
+  const merged: SeedPool = {
+    ...p,
+    price_usd: live.price_usd,
+    reserve_usd: live.reserve_usd > 0 ? live.reserve_usd : p.reserve_usd,
+    volume_24h_usd: live.volume_24h_usd,
+    peak_reserve_usd: Math.max(p.peak_reserve_usd, live.reserve_usd),
+    // A pool that bled out below the dust floor since the snapshot is
+    // reclassified live — this is what keeps the rug cohort honest.
+    status: live.reserve_usd < DUST_RESERVE_USD ? "dead" : p.status,
+    updated_at: ov ? ov.refreshed_at : p.updated_at,
+  };
+  return { pool: merged, is_live: true, live_change_24h_pct: live.change_24h_pct };
+}
+
+/* ------------------------------------------------------------------ *
+ * LIVE LAYER 2 — cross-venue reference price (global VWAP)
+ * ------------------------------------------------------------------ */
+
+export interface LiveRef {
+  price_usd: number;
+  volume_24h_usd: number;
+  last_updated_at: number;
+}
+
+export async function getLiveRefPrices(force = false): Promise<Record<string, LiveRef> | null> {
+  if (!getCGKey()) return null;
+  const seed = loadSeed();
+  const ids = [...new Set(seed.pools.map((p) => p.coingecko_coin_id).filter(Boolean))];
+  if (ids.length === 0) return null;
+  const apiPath = `/simple/price?ids=${ids.join("%2C")}&vs_currencies=usd&include_24hr_vol=true&include_last_updated_at=true`;
+  try {
+    if (force) ttlCache.delete(`cg:${apiPath}`);
+    const resp = await cgGet<Record<string, { usd?: number; usd_24h_vol?: number; last_updated_at?: number }>>(
+      apiPath,
+      LIVE_TTL_MS
+    );
+    if (!resp) return null;
+    const out: Record<string, LiveRef> = {};
+    for (const [id, v] of Object.entries(resp)) {
+      if (!v?.usd || v.usd <= 0) continue;
+      out[id] = {
+        price_usd: v.usd,
+        volume_24h_usd: num(v.usd_24h_vol),
+        last_updated_at: num(v.last_updated_at),
+      };
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * LIVE LAYER 3 — real Solana mainnet SPL mint forensics
+ * No badge is ever painted green unless mainnet RPC actually said so.
+ * ------------------------------------------------------------------ */
+
+export interface MintSafety {
+  mint: string;
+  checked: boolean;
+  token_program: "spl-token" | "token-2022" | "unknown";
+  mint_authority: string | null;
+  freeze_authority: string | null;
+  mint_authority_safe: boolean;
+  freeze_authority_safe: boolean;
+  risky_extensions: string[];
+  decimals: number;
+  supply: string;
+  risk_level: "SAFE" | "CAUTION" | "HIGH_RISK" | "UNVERIFIED";
+  risk_reasons: string[];
+  verified_at: string | null;
+}
+
+/**
+ * Token-2022 extensions that hand the issuer unilateral power over a
+ * holder's balance. These are exactly the properties that make a
+ * "risk-free" basis arb not risk-free.
+ */
+const DANGEROUS_EXTENSIONS: Record<string, string> = {
+  permanentDelegate: "Permanent delegate can move or burn tokens from ANY wallet without consent",
+  transferHook: "Transfer hook can execute issuer code on every transfer and block exits",
+  pausableConfig: "Issuer can globally pause all transfers, trapping open positions",
+  confidentialTransferMint: "Confidential transfers obscure true supply and flow",
+  transferFeeConfig: "Issuer-controlled transfer fee can be raised against open positions",
+  defaultAccountState: "New token accounts can be frozen by default on arrival",
+};
+
+export function unverifiedSafety(mint: string): MintSafety {
+  return {
+    mint,
+    checked: false,
+    token_program: "unknown",
+    mint_authority: null,
+    freeze_authority: null,
+    mint_authority_safe: false,
+    freeze_authority_safe: false,
+    risky_extensions: [],
+    decimals: 0,
+    supply: "0",
+    risk_level: "UNVERIFIED",
+    risk_reasons: ["Solana mainnet RPC did not confirm this mint — treated as unverified, not as safe"],
+    verified_at: null,
+  };
+}
+
+export function parseMintAccount(mint: string, acc: Record<string, unknown> | null, at: string): MintSafety {
+  if (!acc) return unverifiedSafety(mint);
+  const data = acc.data as { parsed?: { info?: Record<string, unknown>; type?: string } } | undefined;
+  const info = data?.parsed?.info;
+  if (!info || data?.parsed?.type !== "mint") return unverifiedSafety(mint);
+
+  const owner = String(acc.owner || "");
+  const program: MintSafety["token_program"] =
+    owner === TOKEN_PROGRAM_ID ? "spl-token" : owner === TOKEN_2022_PROGRAM_ID ? "token-2022" : "unknown";
+
+  const mintAuthority = info.mintAuthority ? String(info.mintAuthority) : null;
+  const freezeAuthority = info.freezeAuthority ? String(info.freezeAuthority) : null;
+  const exts = Array.isArray(info.extensions)
+    ? (info.extensions as Array<{ extension?: string }>).map((e) => String(e.extension || ""))
+    : [];
+  const risky = exts.filter((e) => e in DANGEROUS_EXTENSIONS);
+
+  // Most severe first: an issuer-control extension outranks a live authority.
+  const reasons: string[] = [];
+  for (const e of risky) reasons.push(`${e}: ${DANGEROUS_EXTENSIONS[e]}`);
+  if (mintAuthority) reasons.push(`Mint authority still live (${mintAuthority.slice(0, 8)}…) — supply can be inflated at will`);
+  if (freezeAuthority) reasons.push(`Freeze authority still live (${freezeAuthority.slice(0, 8)}…) — your token account can be frozen`);
+
+  let risk: MintSafety["risk_level"] = "SAFE";
+  if (risky.length > 0 || (mintAuthority && freezeAuthority)) risk = "HIGH_RISK";
+  else if (mintAuthority || freezeAuthority) risk = "CAUTION";
+  if (risk === "SAFE") reasons.push("Mint and freeze authority both revoked, no issuer-control extensions present");
+
+  return {
+    mint,
+    checked: true,
+    token_program: program,
+    mint_authority: mintAuthority,
+    freeze_authority: freezeAuthority,
+    mint_authority_safe: mintAuthority === null,
+    freeze_authority_safe: freezeAuthority === null,
+    risky_extensions: risky,
+    decimals: num(info.decimals),
+    supply: String(info.supply || "0"),
+    risk_level: risk,
+    risk_reasons: reasons,
+    verified_at: at,
+  };
+}
+
+async function fetchMintSafetyBatch(mints: string[]): Promise<Record<string, MintSafety>> {
+  const rpc = (process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com").trim();
+  const at = new Date().toISOString();
+  const out: Record<string, MintSafety> = {};
+  for (const m of mints) out[m] = unverifiedSafety(m);
+
+  const batches = chunk(mints, 90);
+  const results = await Promise.allSettled(
+    batches.map(async (b) => {
+      const res = await fetch(rpc, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "getMultipleAccounts",
+          params: [b, { encoding: "jsonParsed", commitment: "confirmed" }],
+        }),
+        signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+      });
+      if (!res.ok) throw new Error(`Solana RPC HTTP ${res.status}`);
+      const j = (await res.json()) as { result?: { value?: Array<Record<string, unknown> | null> } };
+      return { mints: b, value: j.result?.value || [] };
+    })
+  );
+
+  for (const r of results) {
+    if (r.status !== "fulfilled") continue;
+    r.value.mints.forEach((m, idx) => {
+      out[m] = parseMintAccount(m, r.value.value[idx] ?? null, at);
+    });
+  }
+  return out;
+}
+
+export async function getMintSafety(mints: string[], force = false): Promise<Record<string, MintSafety>> {
+  const unique = [...new Set(mints.filter(isValidBase58Pubkey))];
+  if (unique.length === 0) return {};
+  const key = `rpc:mints:${unique.slice().sort().join(",")}`;
+  try {
+    if (force) ttlCache.delete(key);
+    return await cachedFetch(key, RPC_TTL_MS, () => fetchMintSafetyBatch(unique));
+  } catch {
+    const out: Record<string, MintSafety> = {};
+    for (const m of unique) out[m] = unverifiedSafety(m);
+    return out;
+  }
+}
+
 function round2(v: number): number {
   if (!Number.isFinite(v)) return 0;
   return Math.round(v * 100) / 100;
@@ -171,13 +484,15 @@ export function matchesCohort(p: SeedPool, cohort: string): boolean {
   return true;
 }
 
-export function getPoolsWithSparklines(cohort = "all") {
+export async function getPoolsWithSparklines(cohort = "all") {
   const seed = loadSeed();
+  const ov = await getLiveOverlay();
+
   const pools = seed.pools
     .filter((p) => matchesCohort(p, cohort))
-    .sort((a, b) => b.volume_24h_usd - a.volume_24h_usd)
-    .map((p) => {
-      const cs = seed.candles[p.pool_address] || [];
+    .map((raw) => {
+      const { pool: p, is_live, live_change_24h_pct } = applyOverlay(raw, ov);
+      const cs = seed.candles[raw.pool_address] || [];
       let change24h = 0;
       const sparkline: number[] = [];
       if (cs.length >= 2) {
@@ -190,9 +505,29 @@ export function getPoolsWithSparklines(cohort = "all") {
         for (let i = 0; i < cs.length; i += step) sparkline.push(cs[i].close);
         if (sparkline[sparkline.length - 1] !== last) sparkline.push(last);
       }
-      return { ...p, change_24h_pct: change24h, sparkline };
-    });
-  return { count: pools.length, pools };
+      // Stitch the live spot print onto the end of the historical trace so
+      // the sparkline terminates at the real current price, not the snapshot.
+      if (is_live && sparkline.length > 0 && p.price_usd > 0) sparkline.push(p.price_usd);
+      return {
+        ...p,
+        change_24h_pct: is_live && live_change_24h_pct !== null ? round2(live_change_24h_pct) : change24h,
+        sparkline,
+        is_live,
+      };
+    })
+    .sort((a, b) => b.volume_24h_usd - a.volume_24h_usd);
+
+  return {
+    count: pools.length,
+    pools,
+    data: {
+      live_pools: pools.filter((p) => p.is_live).length,
+      refreshed_at: ov?.refreshed_at || null,
+      snapshot_at: seed.generated_at,
+      mode: ov && ov.pools_refreshed > 0 ? "LIVE_ANALYST" : "SEEDED_SNAPSHOT",
+    },
+    attribution: "Data by CoinGecko API",
+  };
 }
 
 export function runDualBacktest(req: {
@@ -357,18 +692,56 @@ export function runDualBacktest(req: {
   };
 }
 
-export function computeBasis(tradeUSD = 1000) {
+export async function computeBasis(tradeUSD = 1000) {
   const seed = loadSeed();
   const size = Number.isFinite(tradeUSD) && tradeUSD > 0 ? Math.min(tradeUSD, 1_000_000) : 1000;
-  const opps = [];
 
-  for (const p of seed.pools) {
-    if (!p.coingecko_coin_id || p.price_usd <= 0) continue;
+  const candidates = seed.pools.filter((p) => p.coingecko_coin_id);
+
+  // Three live sources resolved in parallel: CoinGecko DEX spot, CoinGecko
+  // global cross-venue reference, and Solana mainnet mint forensics.
+  const [ov, liveRefs, safety] = await Promise.all([
+    getLiveOverlay(),
+    getLiveRefPrices(),
+    getMintSafety(candidates.map((p) => p.base_mint)),
+  ]);
+
+  // Cross-pool consensus guard. A single venue printing a price far off the
+  // median of every other Solana pool for the same asset is a broken quote,
+  // not a 400 bps gift. Without this a scanner "finds" 4% risk-free arb on SOL.
+  const livePrices = new Map<string, number[]>();
+  for (const raw of candidates) {
+    const { pool } = applyOverlay(raw, ov);
+    if (pool.price_usd <= 0) continue;
+    const bucket = livePrices.get(raw.coingecko_coin_id) || [];
+    bucket.push(pool.price_usd);
+    livePrices.set(raw.coingecko_coin_id, bucket);
+  }
+  const medianPrice = new Map<string, number>();
+  for (const [id, arr] of livePrices) {
+    if (arr.length < 3) continue;
+    const sorted = arr.slice().sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    medianPrice.set(id, sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2);
+  }
+
+  const opps = [];
+  let onChainVerified = 0;
+  let blockedByOnChainRisk = 0;
+  let quoteOutliers = 0;
+
+  for (const raw of candidates) {
+    const { pool: p, is_live } = applyOverlay(raw, ov);
+    if (p.price_usd <= 0) continue;
+
+    // Reference price: live CoinGecko global cross-venue VWAP when available,
+    // otherwise the trust-filtered ticker VWAP from the frozen snapshot.
     const tks = seed.reference_tickers?.[p.coingecko_coin_id] || [];
     let sumPV = 0;
     let sumV = 0;
     let topVenue = "";
     let topVol = 0;
+    let venuesUsed = 0;
     for (const tk of tks) {
       if (tk.is_stale || tk.is_anomaly || tk.trust_score?.toLowerCase() === "red") continue;
       if (tk.volume_usd < 1000 || tk.last_usd <= 0) continue;
@@ -376,19 +749,52 @@ export function computeBasis(tradeUSD = 1000) {
       if (!["USD", "USDT", "USDC", "FDUSD", "PYUSD"].includes(target)) continue;
       sumPV += tk.last_usd * tk.volume_usd;
       sumV += tk.volume_usd;
+      venuesUsed++;
       if (tk.volume_usd > topVol) {
         topVol = tk.volume_usd;
         topVenue = tk.market_name;
       }
     }
-    if (sumV <= 0) continue;
-    const refPrice = sumPV / sumV;
+
+    const live = liveRefs?.[p.coingecko_coin_id];
+    let refPrice: number;
+    let refSource: string;
+    let refIsLive: boolean;
+    if (live && live.price_usd > 0) {
+      refPrice = live.price_usd;
+      refSource = "CoinGecko global cross-venue VWAP (live)";
+      refIsLive = true;
+    } else if (sumV > 0) {
+      refPrice = sumPV / sumV;
+      refSource = `Trust-filtered ticker VWAP across ${venuesUsed} venues (snapshot)`;
+      refIsLive = false;
+    } else {
+      continue;
+    }
+
     const signedBps = ((refPrice - p.price_usd) / p.price_usd) * 10000;
     const grossAbs = Math.abs(signedBps);
     if (!Number.isFinite(grossAbs) || grossAbs > 5000) continue;
 
     const slip = calcSlippageBps(size, p.reserve_usd);
     const netBps = grossAbs - slip - 12;
+
+    const consensus = medianPrice.get(p.coingecko_coin_id);
+    const deviationBps = consensus && consensus > 0 ? Math.abs(((p.price_usd - consensus) / consensus) * 10000) : 0;
+    const quoteOutlier = Boolean(consensus) && deviationBps > OUTLIER_VETO_BPS;
+    if (quoteOutlier) quoteOutliers++;
+
+    const sf = safety[p.base_mint] || unverifiedSafety(p.base_mint);
+    if (sf.checked) onChainVerified++;
+
+    // HARD RULE: an opportunity is only executable when Solana mainnet RPC
+    // has actually confirmed the mint is non-custodial-safe. Unverified is
+    // never treated as safe, and issuer-control extensions veto execution.
+    const onChainClear = sf.checked && sf.risk_level === "SAFE";
+    const profitable = netBps > 5 && p.reserve_usd >= 5000;
+    const executable = profitable && onChainClear && !quoteOutlier;
+    if (profitable && !onChainClear) blockedByOnChainRisk++;
+
     const direction = netBps > 5 ? (signedBps > 0 ? "BUY_SOLANA_DEX" : "SELL_SOLANA_DEX") : "NEUTRAL";
 
     opps.push({
@@ -398,7 +804,10 @@ export function computeBasis(tradeUSD = 1000) {
       asset_class: p.asset_class,
       solana_dex: p.dex_id,
       solana_price_usd: round4(p.price_usd),
-      ref_venue: topVenue || "CoinGecko VWAP",
+      solana_price_is_live: is_live,
+      ref_venue: refIsLive ? "CoinGecko Global VWAP" : topVenue || "CoinGecko VWAP",
+      ref_source: refSource,
+      ref_price_is_live: refIsLive,
       ref_price_usd: round4(refPrice),
       gross_bps: round2(grossAbs),
       est_slippage_bps: round2(slip + 12),
@@ -407,10 +816,29 @@ export function computeBasis(tradeUSD = 1000) {
       reserve_usd: round2(p.reserve_usd),
       volume_24h_usd: round2(p.volume_24h_usd),
       gt_score: round2(p.gt_score),
-      mint_authority_safe: true,
-      freeze_authority_safe: true,
-      on_chain_checked: false,
-      executable: netBps > 5 && p.reserve_usd >= 5000,
+      on_chain_checked: sf.checked,
+      on_chain_risk_level: sf.risk_level,
+      mint_authority_safe: sf.mint_authority_safe,
+      freeze_authority_safe: sf.freeze_authority_safe,
+      token_program: sf.token_program,
+      issuer_control_context: p.asset_class === "tokenized_rwa" ? "regulated_issuer" : "permissionless",
+      risky_extensions: sf.risky_extensions,
+      risk_reasons: sf.risk_reasons,
+      quote_outlier: quoteOutlier,
+      deviation_from_consensus_bps: round2(deviationBps),
+      consensus_price_usd: consensus ? round4(consensus) : null,
+      executable,
+      execution_blocked_reason: !profitable
+        ? null
+        : quoteOutlier
+        ? `Quote outlier: this venue prints ${deviationBps.toFixed(0)} bps away from the median of every other Solana pool for this asset — a broken quote, not an edge`
+        : !onChainClear
+        ? sf.checked
+          ? p.asset_class === "tokenized_rwa"
+            ? `Not risk-free: regulated RWA issuer retains ${sf.risky_extensions.join(", ") || "mint/freeze"} control — custodial by design, so this spread carries issuer risk, not pure basis`
+            : `On-chain veto (${sf.risk_level}): ${sf.risk_reasons[0] || "issuer retains control of this mint"}`
+          : "On-chain veto: Solana mainnet RPC could not verify this mint"
+        : null,
     });
   }
 
@@ -419,13 +847,26 @@ export function computeBasis(tradeUSD = 1000) {
     trade_size_usd: size,
     count: opps.length,
     opportunities: opps,
+    integrity: {
+      on_chain_verified: onChainVerified,
+      on_chain_unverified: opps.length - onChainVerified,
+      profitable_but_vetoed: blockedByOnChainRisk,
+      quote_outliers_rejected: quoteOutliers,
+      executable: opps.filter((o) => o.executable).length,
+      rpc: (process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com").replace(/^https?:\/\//, ""),
+    },
+    data: {
+      dex_price_refreshed_at: ov?.refreshed_at || null,
+      snapshot_at: seed.generated_at,
+      mode: ov && ov.pools_refreshed > 0 ? "LIVE_ANALYST" : "SEEDED_SNAPSHOT",
+    },
     attribution: "Data by CoinGecko API",
   };
 }
 
 export async function getTokenIntel(mint: string) {
   const seed = loadSeed();
-  const pool =
+  const seedPool =
     seed.pools.find((p) => p.base_mint === mint) ||
     ({
       pool_address: "",
@@ -445,6 +886,11 @@ export async function getTokenIntel(mint: string) {
       gt_score: 0,
       updated_at: "",
     } as SeedPool);
+
+  const [ov, safetyMap] = await Promise.all([getLiveOverlay(), getMintSafety([mint])]);
+  const onChain = safetyMap[mint] || unverifiedSafety(mint);
+  const { pool: livePool, is_live: poolIsLive } = applyOverlay(seedPool, ov);
+  const pool = livePool;
 
   const [holdersRes, tradersRes, tradesRes] = await Promise.allSettled([
     cgGet<{ data?: { attributes?: { holders?: Array<Record<string, unknown>> } } }>(
@@ -502,6 +948,34 @@ export async function getTokenIntel(mint: string) {
 
   let score = 50;
   const reasons: string[] = [];
+
+  // On-chain mint forensics outrank every market signal: an issuer that can
+  // mint, freeze, pause or claw back makes price analysis irrelevant.
+  //
+  // But issuer control means two different things. On an anonymous long-tail
+  // token it is a rug vector. On a regulated tokenized equity (xStocks, gold)
+  // it is a compliance requirement — the position is custodial by design, not
+  // trustless. Both are disclosed; only one is called a trap.
+  const regulatedIssuer = pool.asset_class === "tokenized_rwa";
+  if (!onChain.checked) {
+    score -= 8;
+    reasons.push("Solana mainnet RPC could not verify this mint — authority state is UNVERIFIED, not safe");
+  } else if (onChain.risk_level === "HIGH_RISK") {
+    score -= regulatedIssuer ? 12 : 30;
+    if (regulatedIssuer) {
+      reasons.push(
+        "Custodial by design: this is a regulated tokenized RWA, so the issuer legitimately retains mint, freeze and clawback powers — " +
+          "expected for compliance, but it means the position is NOT trustless and cannot be treated as risk-free basis"
+      );
+    }
+    for (const r of onChain.risk_reasons) reasons.push(`On-chain: ${r}`);
+  } else if (onChain.risk_level === "CAUTION") {
+    score -= regulatedIssuer ? 6 : 14;
+    for (const r of onChain.risk_reasons) reasons.push(`On-chain: ${r}`);
+  } else {
+    score += 12;
+    reasons.push("On-chain verified: mint and freeze authority revoked, no issuer-control extensions");
+  }
   if (pool.status !== "active" || pool.reserve_usd < 5000) {
     score -= 35;
     reasons.push(`Critical liquidity risk: pool reserve is only $${pool.reserve_usd.toFixed(0)} (${pool.status})`);
@@ -544,10 +1018,12 @@ export async function getTokenIntel(mint: string) {
   }
 
   const clamped = Math.round(Math.max(0, Math.min(100, score)));
+  // A regulated RWA is never labelled a trap purely for being custodial.
+  const onChainVeto = onChain.checked && onChain.risk_level === "HIGH_RISK" && !regulatedIssuer;
   let verdict = "WATCH";
-  if (clamped >= 78 && pool.status === "active") verdict = "STRONG_BUY";
-  else if (clamped >= 62 && pool.status === "active") verdict = "ACCUMULATE";
-  else if (clamped < 42 || pool.status !== "active") verdict = "AVOID_TRAP";
+  if (clamped >= 78 && pool.status === "active" && !onChainVeto) verdict = "STRONG_BUY";
+  else if (clamped >= 62 && pool.status === "active" && !onChainVeto) verdict = "ACCUMULATE";
+  else if (clamped < 42 || pool.status !== "active" || onChainVeto) verdict = "AVOID_TRAP";
 
   return {
     mint,
@@ -565,7 +1041,12 @@ export async function getTokenIntel(mint: string) {
     top_holders: holders,
     top_traders: traders,
     recent_trades: trades,
-    on_chain_safety: { checked: false, mint_authority_safe: true, freeze_authority_safe: true },
+    on_chain_safety: onChain,
+    data: {
+      price_is_live: poolIsLive,
+      refreshed_at: ov?.refreshed_at || null,
+      snapshot_at: seed.generated_at,
+    },
     attribution: "Data by CoinGecko API",
   };
 }
@@ -599,8 +1080,14 @@ export async function getTrendingData() {
   }
 }
 
-export async function getTelemetryPayload() {
+export async function getTelemetryPayload(force = false) {
   const seed = loadSeed();
+  const [ov, mintSafety] = await Promise.all([
+    getLiveOverlay(force),
+    getMintSafety(seed.pools.map((p) => p.base_mint), force),
+  ]);
+  const safeties = Object.values(mintSafety);
+  const verified = safeties.filter((x) => x.checked);
   let candlesCount = 0;
   for (const cs of Object.values(seed.candles)) candlesCount += cs.length;
   const activePools = seed.pools.filter((p) => p.status === "active").length;
@@ -627,7 +1114,7 @@ export async function getTelemetryPayload() {
       valkey_configured: true,
     },
     store: {
-      backend: "vercel-seed-mirror",
+      backend: ov && ov.pools_refreshed > 0 ? "live-coingecko-overlay + frozen-cohort-snapshot" : "frozen-cohort-snapshot",
       pools_count: seed.pools.length,
       candles_count: candlesCount,
       active_pools: activePools,
@@ -641,7 +1128,26 @@ export async function getTelemetryPayload() {
       hit_ratio: total > 0 ? cacheHits / total : 0,
     },
     quota,
-    last_sync: seed.generated_at,
+    live: {
+      // Spot state is refreshed from CoinGecko on every request (45s TTL).
+      spot_refreshed_at: ov?.refreshed_at || null,
+      pools_live: ov?.pools_refreshed || 0,
+      spot_source: ov?.source || null,
+      // The OHLCV cohort is DELIBERATELY frozen: a point-in-time cohort is
+      // what makes the backtest survivorship-free. Freshness ≠ correctness here.
+      cohort_snapshot_at: seed.generated_at,
+      cohort_frozen_by_design: true,
+    },
+    on_chain: {
+      rpc: (process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com").replace(/^https?:\/\//, ""),
+      mints_verified: verified.length,
+      mints_unverified: safeties.length - verified.length,
+      high_risk: verified.filter((x) => x.risk_level === "HIGH_RISK").length,
+      caution: verified.filter((x) => x.risk_level === "CAUTION").length,
+      safe: verified.filter((x) => x.risk_level === "SAFE").length,
+      token_2022: verified.filter((x) => x.token_program === "token-2022").length,
+    },
+    last_sync: ov?.refreshed_at || seed.generated_at,
     attribution: { text: "Data by CoinGecko API", url: "https://www.coingecko.com/en/api" },
     endpoints_used: [
       "GET /api/v3/onchain/pools/megafilter",
@@ -654,7 +1160,13 @@ export async function getTelemetryPayload() {
       "GET /api/v3/coins/{id}/tickers",
       "GET /api/v3/onchain/wallets/{address}/pnl?networks=solana",
       "GET /api/v3/search/trending",
+      "GET /api/v3/onchain/networks/solana/pools/multi/{addresses} (live spot refresh)",
+      "GET /api/v3/simple/price (live global cross-venue reference)",
       "GET /api/v3/key",
+    ],
+    on_chain_endpoints_used: [
+      "Solana Mainnet JSON-RPC getMultipleAccounts (jsonParsed SPL/Token-2022 mint forensics)",
+      "Jupiter v6 /quote + /swap (non-custodial unsigned transaction build)",
     ],
   };
 }

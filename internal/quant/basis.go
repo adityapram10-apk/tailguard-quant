@@ -1,6 +1,7 @@
 package quant
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -15,34 +16,78 @@ type AssetVenueSnapshot struct {
 	MintAuthoritySafe   bool
 	FreezeAuthoritySafe bool
 	OnChainChecked      bool
+	OnChainRiskLevel    string   // SAFE | CAUTION | HIGH_RISK | UNVERIFIED
+	RiskyExtensions     []string // Token-2022 issuer-control extensions found on the mint
+	RiskReasons         []string
 }
 
 type BasisOpportunity struct {
-	PoolAddress         string  `json:"pool_address"`
-	BaseMint            string  `json:"base_mint"`
-	Symbol              string  `json:"symbol"`
-	AssetClass          string  `json:"asset_class"`
-	SolanaDex           string  `json:"solana_dex"`
-	SolanaPriceUSD      float64 `json:"solana_price_usd"`
-	RefVenue            string  `json:"ref_venue"`
-	RefPriceUSD         float64 `json:"ref_price_usd"`
-	GrossBps            float64 `json:"gross_bps"`
-	EstSlippageBps      float64 `json:"est_slippage_bps"`
-	NetBps              float64 `json:"net_bps"`
-	Direction           string  `json:"direction"` // BUY_SOLANA_DEX | SELL_SOLANA_DEX | NEUTRAL
-	ReserveUSD          float64 `json:"reserve_usd"`
-	Volume24hUSD        float64 `json:"volume_24h_usd"`
-	GTScore             float64 `json:"gt_score"`
-	MintAuthoritySafe   bool    `json:"mint_authority_safe"`
-	FreezeAuthoritySafe bool    `json:"freeze_authority_safe"`
-	OnChainChecked      bool    `json:"on_chain_checked"`
-	Executable          bool    `json:"executable"`
+	PoolAddress         string   `json:"pool_address"`
+	BaseMint            string   `json:"base_mint"`
+	Symbol              string   `json:"symbol"`
+	AssetClass          string   `json:"asset_class"`
+	SolanaDex           string   `json:"solana_dex"`
+	SolanaPriceUSD      float64  `json:"solana_price_usd"`
+	RefVenue            string   `json:"ref_venue"`
+	RefPriceUSD         float64  `json:"ref_price_usd"`
+	GrossBps            float64  `json:"gross_bps"`
+	EstSlippageBps      float64  `json:"est_slippage_bps"`
+	NetBps              float64  `json:"net_bps"`
+	Direction           string   `json:"direction"` // BUY_SOLANA_DEX | SELL_SOLANA_DEX | NEUTRAL
+	ReserveUSD          float64  `json:"reserve_usd"`
+	Volume24hUSD        float64  `json:"volume_24h_usd"`
+	GTScore             float64  `json:"gt_score"`
+	MintAuthoritySafe   bool     `json:"mint_authority_safe"`
+	FreezeAuthoritySafe bool     `json:"freeze_authority_safe"`
+	OnChainChecked      bool     `json:"on_chain_checked"`
+	OnChainRiskLevel    string   `json:"on_chain_risk_level"`
+	RiskyExtensions     []string `json:"risky_extensions"`
+	RiskReasons         []string `json:"risk_reasons"`
+	QuoteOutlier        bool     `json:"quote_outlier"`
+	DeviationBps        float64  `json:"deviation_from_consensus_bps"`
+	ConsensusPriceUSD   float64  `json:"consensus_price_usd,omitempty"`
+	Executable          bool     `json:"executable"`
+	ExecutionBlocked    string   `json:"execution_blocked_reason,omitempty"`
+}
+
+// OutlierVetoBps: a venue printing further than this from the cross-pool
+// median for the same asset is quoting, not trading. Without this guard a
+// scanner reports 400 bps of "risk-free" edge on SOL from one broken DEX.
+const OutlierVetoBps = 150.0
+
+// crossPoolMedians returns the median live DEX price per CoinGecko coin id,
+// for assets quoted by at least three independent Solana pools.
+func crossPoolMedians(inputs []AssetVenueSnapshot) map[string]float64 {
+	byID := map[string][]float64{}
+	for _, in := range inputs {
+		id := in.Pool.CoinGeckoCoinID
+		if id == "" || in.Pool.PriceUSD <= 0 {
+			continue
+		}
+		byID[id] = append(byID[id], in.Pool.PriceUSD)
+	}
+	out := map[string]float64{}
+	for id, prices := range byID {
+		if len(prices) < 3 {
+			continue
+		}
+		sorted := append([]float64(nil), prices...)
+		sort.Float64s(sorted)
+		mid := len(sorted) / 2
+		if len(sorted)%2 == 1 {
+			out[id] = sorted[mid]
+		} else {
+			out[id] = (sorted[mid-1] + sorted[mid]) / 2
+		}
+	}
+	return out
 }
 
 func ComputeBasisOpportunities(inputs []AssetVenueSnapshot, tradeSizeUSD float64) []BasisOpportunity {
 	if tradeSizeUSD <= 0 {
 		tradeSizeUSD = 1000
 	}
+	medians := crossPoolMedians(inputs)
 
 	out := make([]BasisOpportunity, 0, len(inputs))
 	for _, in := range inputs {
@@ -80,7 +125,43 @@ func ComputeBasisOpportunities(inputs []AssetVenueSnapshot, tradeSizeUSD float64
 			}
 		}
 
-		executable := netBps > 5 && in.Pool.ReserveUSD >= 5000 && (!in.OnChainChecked || (in.MintAuthoritySafe && in.FreezeAuthoritySafe))
+		// Fail CLOSED. An opportunity is executable only when Solana mainnet
+		// RPC actually confirmed the mint is clean. "Not checked" is never
+		// treated as "safe" — that is how arb bots walk into honeypots.
+		risk := in.OnChainRiskLevel
+		if risk == "" {
+			risk = "UNVERIFIED"
+		}
+		profitable := netBps > 5 && in.Pool.ReserveUSD >= 5000
+		onChainClear := in.OnChainChecked && risk == "SAFE"
+
+		consensus, hasConsensus := medians[in.Pool.CoinGeckoCoinID]
+		deviationBps := 0.0
+		quoteOutlier := false
+		if hasConsensus && consensus > 0 {
+			deviationBps = math.Abs((in.Pool.PriceUSD - consensus) / consensus * 10000)
+			quoteOutlier = deviationBps > OutlierVetoBps
+		}
+
+		executable := profitable && onChainClear && !quoteOutlier
+
+		blocked := ""
+		switch {
+		case !profitable:
+		case quoteOutlier:
+			blocked = fmt.Sprintf(
+				"Quote outlier: this venue prints %.0f bps away from the median of every other Solana pool for this asset — a broken quote, not an edge",
+				deviationBps)
+		case !onChainClear:
+			if in.OnChainChecked {
+				blocked = "On-chain veto (" + risk + "): issuer retains control of this mint"
+				if len(in.RiskReasons) > 0 {
+					blocked = "On-chain veto (" + risk + "): " + in.RiskReasons[0]
+				}
+			} else {
+				blocked = "On-chain veto: Solana mainnet RPC could not verify this mint"
+			}
+		}
 
 		out = append(out, BasisOpportunity{
 			PoolAddress:         in.Pool.PoolAddress,
@@ -101,7 +182,14 @@ func ComputeBasisOpportunities(inputs []AssetVenueSnapshot, tradeSizeUSD float64
 			MintAuthoritySafe:   in.MintAuthoritySafe,
 			FreezeAuthoritySafe: in.FreezeAuthoritySafe,
 			OnChainChecked:      in.OnChainChecked,
+			OnChainRiskLevel:    risk,
+			RiskyExtensions:     in.RiskyExtensions,
+			RiskReasons:         in.RiskReasons,
+			QuoteOutlier:        quoteOutlier,
+			DeviationBps:        round2(deviationBps),
+			ConsensusPriceUSD:   round4(consensus),
 			Executable:          executable,
+			ExecutionBlocked:    blocked,
 		})
 	}
 

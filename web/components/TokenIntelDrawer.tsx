@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { X, ExternalLink, TrendingUp, Users, Activity, ShieldAlert } from "lucide-react";
+import { X, ExternalLink, TrendingUp, Users, Activity, ShieldAlert, ShieldCheck, HelpCircle, Lock } from "lucide-react";
 import { fetchTokenIntel, PoolWithSpark, TokenIntelResponse } from "@/lib/api";
 import { CoinGeckoBadge } from "./CoinGeckoBadge";
 
@@ -165,6 +165,78 @@ export function TokenIntelDrawer({
                 </button>
               </div>
             </div>
+
+            {/* Solana Mainnet SPL / Token-2022 Mint Forensics (live RPC) */}
+            {(() => {
+              const sf = intel.on_chain_safety;
+              const tone = !sf?.checked
+                ? { box: "border-[#2d3142] bg-[#1b1e2b]", text: "text-[#9aa4bb]", Icon: HelpCircle, label: "UNVERIFIED" }
+                : sf.risk_level === "HIGH_RISK"
+                ? { box: "border-[#ea3943]/40 bg-[#ea3943]/10", text: "text-[#ff6b75]", Icon: ShieldAlert, label: "HIGH RISK" }
+                : sf.risk_level === "CAUTION"
+                ? { box: "border-amber-400/40 bg-amber-400/10", text: "text-amber-300", Icon: ShieldAlert, label: "CAUTION" }
+                : { box: "border-[#16c784]/40 bg-[#16c784]/10", text: "text-[#16c784]", Icon: ShieldCheck, label: "RPC VERIFIED SAFE" };
+              const Icon = tone.Icon;
+              return (
+                <div className={`rounded-2xl border p-4 space-y-3 ${tone.box}`}>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
+                      <Lock className="w-4 h-4 text-[#3861fb]" /> Solana Mainnet Mint Forensics
+                    </span>
+                    <span className={`inline-flex items-center gap-1 text-[11px] font-extrabold ${tone.text}`}>
+                      <Icon className="w-3.5 h-3.5" /> {tone.label}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-xs font-num">
+                    <div>
+                      <div className="text-[10px] text-[#a1a7bb]">Mint Authority</div>
+                      <div className={`font-bold mt-0.5 ${sf?.checked ? (sf.mint_authority_safe ? "text-[#16c784]" : "text-[#ff6b75]") : "text-[#9aa4bb]"}`}>
+                        {!sf?.checked ? "Unknown" : sf.mint_authority_safe ? "Revoked" : shortAddr(sf.mint_authority || "")}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#a1a7bb]">Freeze Authority</div>
+                      <div className={`font-bold mt-0.5 ${sf?.checked ? (sf.freeze_authority_safe ? "text-[#16c784]" : "text-[#ff6b75]") : "text-[#9aa4bb]"}`}>
+                        {!sf?.checked ? "Unknown" : sf.freeze_authority_safe ? "Revoked" : shortAddr(sf.freeze_authority || "")}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#a1a7bb]">Token Program</div>
+                      <div className="font-bold mt-0.5 text-white">
+                        {sf?.checked ? sf.token_program : "—"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {sf?.risky_extensions?.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {sf.risky_extensions.map((e) => (
+                        <span key={e} className="rounded-md bg-[#ea3943]/20 text-[#ff8a92] px-2 py-0.5 text-[10px] font-bold">
+                          {e}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {sf?.risk_reasons?.length > 0 && (
+                    <ul className="space-y-1 text-[11px] text-[#e6edf7] pt-1 border-t border-white/10">
+                      {sf.risk_reasons.map((r, i) => (
+                        <li key={i} className="flex items-start gap-2">
+                          <span className={tone.text}>•</span>
+                          <span>{r}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="text-[10px] text-[#808a9d] pt-1">
+                    Verified directly against Solana Mainnet JSON-RPC `getMultipleAccounts` —
+                    never inferred from market data.
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Live Buy vs Sell Pressure Bar + Timestamped Recent Tape */}
             <div className="rounded-2xl border border-[#222531] bg-[#171924] p-4 space-y-3">

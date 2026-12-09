@@ -238,11 +238,14 @@ func (s *Server) handleBasis(w http.ResponseWriter, r *http.Request) {
 		if len(tks) == 0 {
 			continue
 		}
+		// Fail-closed default: nothing is assumed safe until mainnet RPC says so.
 		inputs = append(inputs, quant.AssetVenueSnapshot{
 			Pool:                p,
 			Tickers:             tks,
-			MintAuthoritySafe:   true,
-			FreezeAuthoritySafe: true,
+			MintAuthoritySafe:   false,
+			FreezeAuthoritySafe: false,
+			OnChainChecked:      false,
+			OnChainRiskLevel:    solana.RiskUnverified,
 		})
 	}
 
@@ -261,6 +264,9 @@ func (s *Server) handleBasis(w http.ResponseWriter, r *http.Request) {
 					inputs[i].MintAuthoritySafe = safety.MintAuthoritySafe
 					inputs[i].FreezeAuthoritySafe = safety.FreezeAuthoritySafe
 					inputs[i].OnChainChecked = true
+					inputs[i].OnChainRiskLevel = safety.RiskLevel
+					inputs[i].RiskyExtensions = safety.RiskyExtensions
+					inputs[i].RiskReasons = safety.RiskReasons
 				}
 			}(idx, mint)
 		}
@@ -368,12 +374,12 @@ func (s *Server) handleTokenIntel(w http.ResponseWriter, r *http.Request) {
 	}
 	wg.Wait()
 
-	mintSafe := true
-	freezeSafe := true
-	if rpcOK {
-		mintSafe = safety.MintAuthoritySafe
-		freezeSafe = safety.FreezeAuthoritySafe
+	// Fail-closed: without a mainnet confirmation nothing is called safe.
+	if !rpcOK {
+		safety = solana.Unverified(mint)
 	}
+	mintSafe := safety.MintAuthoritySafe
+	freezeSafe := safety.FreezeAuthoritySafe
 
 	signal := quant.EvaluateTokenSignal(quant.SignalInput{
 		Pool:                matched,
@@ -382,6 +388,9 @@ func (s *Server) handleTokenIntel(w http.ResponseWriter, r *http.Request) {
 		Trades:              trades,
 		MintAuthoritySafe:   mintSafe,
 		FreezeAuthoritySafe: freezeSafe,
+		OnChainChecked:      rpcOK,
+		OnChainRiskLevel:    safety.RiskLevel,
+		RiskReasons:         safety.RiskReasons,
 	})
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -391,7 +400,7 @@ func (s *Server) handleTokenIntel(w http.ResponseWriter, r *http.Request) {
 		"top_holders":     holders,
 		"top_traders":     traders,
 		"recent_trades":   trades,
-		"on_chain_safety": map[string]any{"checked": rpcOK, "mint_authority_safe": mintSafe, "freeze_authority_safe": freezeSafe},
+		"on_chain_safety": safety,
 		"attribution":     "Data by CoinGecko API",
 	})
 }

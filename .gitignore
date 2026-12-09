@@ -12,3 +12,4 @@ web/out/
 *.log
 .DS_Store
 coverage.out
+web/tsconfig.tsbuildinfo

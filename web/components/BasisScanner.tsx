@@ -2,13 +2,68 @@
 
 import { useEffect, useState } from "react";
 import { VersionedTransaction } from "@solana/web3.js";
-import { Check, Copy, ExternalLink, ShieldCheck, ShieldOff } from "lucide-react";
+import { AlertTriangle, Check, Copy, ExternalLink, HelpCircle, Radio, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
 import {
   API_BASE,
   BasisOpportunity,
+  BasisResponse,
   fetchBasis,
   requestJupiterSwapTx,
 } from "@/lib/api";
+
+/**
+ * Four honest states. "Safe" is painted ONLY when Solana mainnet RPC
+ * actually confirmed the mint is clean. Anything unverified stays grey.
+ */
+function SafetyBadge({ o }: { o: BasisOpportunity }) {
+  const tip = (o.risk_reasons || []).join("\n") || "No on-chain detail available";
+
+  if (!o.on_chain_checked) {
+    return (
+      <span
+        title={tip}
+        className="inline-flex items-center gap-1 rounded-full bg-[#2d3142] text-[#9aa4bb] px-2.5 py-0.5 text-[11px] font-semibold cursor-help"
+      >
+        <HelpCircle className="w-3 h-3" /> Unverified
+      </span>
+    );
+  }
+  if (o.on_chain_risk_level === "HIGH_RISK") {
+    return (
+      <span
+        title={tip}
+        className="inline-flex flex-col items-start gap-0.5 cursor-help"
+      >
+        <span className="inline-flex items-center gap-1 rounded-full bg-[#ea3943]/15 text-[#ff6b75] px-2.5 py-0.5 text-[11px] font-semibold">
+          <ShieldAlert className="w-3 h-3" /> High Risk
+        </span>
+        {o.risky_extensions.length > 0 && (
+          <span className="text-[9px] text-[#ff8a92] pl-1">
+            {o.risky_extensions.slice(0, 2).join(" · ")}
+          </span>
+        )}
+      </span>
+    );
+  }
+  if (o.on_chain_risk_level === "CAUTION") {
+    return (
+      <span
+        title={tip}
+        className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 text-amber-300 px-2.5 py-0.5 text-[11px] font-semibold cursor-help"
+      >
+        <ShieldOff className="w-3 h-3" /> Active Auth
+      </span>
+    );
+  }
+  return (
+    <span
+      title={tip}
+      className="inline-flex items-center gap-1 rounded-full bg-[#16c784]/15 text-[#16c784] px-2.5 py-0.5 text-[11px] font-semibold cursor-help"
+    >
+      <ShieldCheck className="w-3 h-3" /> RPC Verified
+    </span>
+  );
+}
 
 interface Props {
   initialOpps: BasisOpportunity[];
@@ -20,6 +75,8 @@ export function BasisScanner({ initialOpps, walletPubkey, onConnectWallet }: Pro
   const [tradeUSD, setTradeUSD] = useState(1000);
   const [loading, setLoading] = useState(false);
   const [opps, setOpps] = useState<BasisOpportunity[]>(initialOpps);
+  const [meta, setMeta] = useState<BasisResponse["integrity"] | null>(null);
+  const [dataMeta, setDataMeta] = useState<BasisResponse["data"] | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [copiedPool, setCopiedPool] = useState<string | null>(null);
 
@@ -30,6 +87,8 @@ export function BasisScanner({ initialOpps, walletPubkey, onConnectWallet }: Pro
     try {
       const res = await fetchBasis(size);
       setOpps(res.opportunities || []);
+      setMeta(res.integrity || null);
+      setDataMeta(res.data || null);
     } catch (e) {
       setStatusMsg(e instanceof Error ? e.message : "Failed to refresh basis");
     } finally {
@@ -107,10 +166,41 @@ export function BasisScanner({ initialOpps, walletPubkey, onConnectWallet }: Pro
             />
           </div>
         </div>
-        <div className="text-xs text-[#808a9d]">
-          Comparing Solana DEX pools vs CoinGecko Global CEX VWAP
+        <div className="text-right">
+          <div className="text-xs text-[#808a9d]">
+            Solana DEX spot vs CoinGecko global cross-venue VWAP
+          </div>
+          {dataMeta?.dex_price_refreshed_at && (
+            <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-[#16c784]">
+              <Radio className="w-3 h-3 animate-pulse" /> Live spot ·{" "}
+              {new Date(dataMeta.dex_price_refreshed_at).toLocaleTimeString()}
+            </div>
+          )}
         </div>
       </div>
+
+      {meta && (
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="rounded-lg bg-[#16c784]/10 text-[#16c784] px-2.5 py-1 font-semibold">
+            {meta.on_chain_verified} mints verified on {meta.rpc}
+          </span>
+          {meta.quote_outliers_rejected > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-lg bg-amber-400/10 text-amber-300 px-2.5 py-1 font-semibold">
+              <AlertTriangle className="w-3 h-3" />
+              {meta.quote_outliers_rejected} broken venue quote{meta.quote_outliers_rejected > 1 ? "s" : ""} rejected
+            </span>
+          )}
+          {meta.profitable_but_vetoed > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-lg bg-[#ea3943]/10 text-[#ff6b75] px-2.5 py-1 font-semibold">
+              <AlertTriangle className="w-3 h-3" />
+              {meta.profitable_but_vetoed} profitable spread{meta.profitable_but_vetoed > 1 ? "s" : ""} vetoed by on-chain risk
+            </span>
+          )}
+          <span className="rounded-lg bg-[#222531] text-[#9aa4bb] px-2.5 py-1">
+            {meta.executable} executable · {meta.on_chain_unverified} unverified
+          </span>
+        </div>
+      )}
 
       {statusMsg && (
         <div className="rounded-xl border border-[#3861fb]/40 bg-[#3861fb]/10 px-4 py-2.5 text-xs text-[#b8c7ff]">
@@ -143,13 +233,28 @@ export function BasisScanner({ initialOpps, walletPubkey, onConnectWallet }: Pro
                     </div>
                   </td>
                   <td className="py-3.5 px-3 text-right font-semibold text-white">
-                    ${o.solana_price_usd.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                    <div className="inline-flex items-center gap-1">
+                      {o.quote_outlier ? (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-amber-400"
+                          title={`Broken quote: ${o.deviation_from_consensus_bps.toFixed(0)} bps from the cross-pool median of $${o.consensus_price_usd ?? 0}`}
+                        />
+                      ) : (
+                        o.solana_price_is_live && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#16c784] animate-pulse" title="Live CoinGecko on-chain spot" />
+                        )
+                      )}
+                      ${o.solana_price_usd.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                    </div>
                   </td>
                   <td className="py-3.5 px-3 text-right text-[#cfd6e4]">
                     <div>
                       ${o.ref_price_usd.toLocaleString(undefined, { maximumFractionDigits: 4 })}
                     </div>
-                    <div className="text-[10px] text-[#808a9d]">{o.ref_venue}</div>
+                    <div className="text-[10px] text-[#808a9d]" title={o.ref_source}>
+                      {o.ref_venue}
+                      {o.ref_price_is_live ? " · live" : " · snapshot"}
+                    </div>
                   </td>
                   <td className="py-3.5 px-3 text-right text-[#cfd6e4]">
                     {o.gross_bps.toFixed(1)} bps
@@ -166,23 +271,29 @@ export function BasisScanner({ initialOpps, walletPubkey, onConnectWallet }: Pro
                     {o.net_bps.toFixed(1)} bps
                   </td>
                   <td className="py-3.5 px-3">
-                    {o.mint_authority_safe && o.freeze_authority_safe ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#16c784]/15 text-[#16c784] px-2.5 py-0.5 text-[11px] font-semibold">
-                        <ShieldCheck className="w-3 h-3" /> Safe
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 text-amber-300 px-2.5 py-0.5 text-[11px] font-semibold">
-                        <ShieldOff className="w-3 h-3" /> Active Auth
-                      </span>
-                    )}
+                    <SafetyBadge o={o} />
                   </td>
                   <td className="py-3.5 pl-3 pr-5 text-right">
                     <div className="inline-flex items-center gap-1.5">
                       <button
                         onClick={() => handleSwap(o)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#3861fb] hover:bg-[#4c72ff] text-white px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
+                        disabled={!o.executable}
+                        title={o.execution_blocked_reason || "Build a non-custodial Jupiter v6 swap"}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                          o.executable
+                            ? "bg-[#3861fb] hover:bg-[#4c72ff] text-white cursor-pointer"
+                            : "bg-[#222531] text-[#6b7280] cursor-not-allowed"
+                        }`}
                       >
-                        <ExternalLink className="w-3 h-3" /> Swap
+                        {o.executable ? (
+                          <>
+                            <ExternalLink className="w-3 h-3" /> Swap
+                          </>
+                        ) : (
+                          <>
+                            <ShieldAlert className="w-3 h-3" /> Vetoed
+                          </>
+                        )}
                       </button>
                       <button
                         onClick={() => handleCopyBlink(o.pool_address)}

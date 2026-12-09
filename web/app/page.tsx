@@ -62,6 +62,13 @@ export default function HomePage() {
 
   useEffect(() => {
     void loadAll();
+    // Terminal-grade auto-refresh: live spot state is re-pulled every 30s so
+    // the tape on screen is never older than one TTL window.
+    const timer = setInterval(() => {
+      void loadAll();
+    }, 30_000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const connectWallet = async () => {
@@ -104,6 +111,19 @@ export default function HomePage() {
               <strong className="text-[#16c784]">
                 {telemetry?.config.mode || "LIVE_ANALYST"}
               </strong>
+              {telemetry?.live && telemetry.live.pools_live > 0 && (
+                <span className="ml-1.5 text-[#808a9d]">
+                  · {telemetry.live.pools_live} pools live
+                </span>
+              )}
+              {telemetry?.on_chain && (
+                <span className="ml-1.5 text-[#808a9d]">
+                  · {telemetry.on_chain.mints_verified} mints RPC-verified
+                  {telemetry.on_chain.high_risk > 0 && (
+                    <strong className="text-[#ff6b75]"> ({telemetry.on_chain.high_risk} high-risk)</strong>
+                  )}
+                </span>
+              )}
               {lastUpdated && <span className="ml-2 text-[#808a9d]">· Updated {lastUpdated}</span>}
             </span>
           </div>

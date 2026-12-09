@@ -61,10 +61,57 @@ export interface BasisOpportunity {
   reserve_usd: number;
   volume_24h_usd: number;
   gt_score: number;
+  solana_price_is_live: boolean;
+  ref_source: string;
+  ref_price_is_live: boolean;
+  on_chain_checked: boolean;
+  on_chain_risk_level: "SAFE" | "CAUTION" | "HIGH_RISK" | "UNVERIFIED";
   mint_authority_safe: boolean;
   freeze_authority_safe: boolean;
-  on_chain_checked: boolean;
+  token_program: "spl-token" | "token-2022" | "unknown";
+  issuer_control_context: "regulated_issuer" | "permissionless";
+  risky_extensions: string[];
+  risk_reasons: string[];
+  quote_outlier: boolean;
+  deviation_from_consensus_bps: number;
+  consensus_price_usd: number | null;
   executable: boolean;
+  execution_blocked_reason: string | null;
+}
+
+export interface BasisResponse {
+  trade_size_usd: number;
+  count: number;
+  opportunities: BasisOpportunity[];
+  integrity: {
+    on_chain_verified: number;
+    on_chain_unverified: number;
+    profitable_but_vetoed: number;
+    quote_outliers_rejected: number;
+    executable: number;
+    rpc: string;
+  };
+  data: {
+    dex_price_refreshed_at: string | null;
+    snapshot_at: string;
+    mode: string;
+  };
+}
+
+export interface MintSafety {
+  mint: string;
+  checked: boolean;
+  token_program: "spl-token" | "token-2022" | "unknown";
+  mint_authority: string | null;
+  freeze_authority: string | null;
+  mint_authority_safe: boolean;
+  freeze_authority_safe: boolean;
+  risky_extensions: string[];
+  decimals: number;
+  supply: string;
+  risk_level: "SAFE" | "CAUTION" | "HIGH_RISK" | "UNVERIFIED";
+  risk_reasons: string[];
+  verified_at: string | null;
 }
 
 export interface TelemetryData {
@@ -95,8 +142,25 @@ export interface TelemetryData {
     current_total_monthly_calls: number;
     current_remaining_monthly_calls: number;
   };
+  live?: {
+    spot_refreshed_at: string | null;
+    pools_live: number;
+    spot_source: string | null;
+    cohort_snapshot_at: string;
+    cohort_frozen_by_design: boolean;
+  };
+  on_chain?: {
+    rpc: string;
+    mints_verified: number;
+    mints_unverified: number;
+    high_risk: number;
+    caution: number;
+    safe: number;
+    token_2022: number;
+  };
   last_sync: string;
   endpoints_used: string[];
+  on_chain_endpoints_used?: string[];
 }
 
 export interface PoolWithSpark {
@@ -115,6 +179,7 @@ export interface PoolWithSpark {
   gt_score: number;
   change_24h_pct: number;
   sparkline: number[];
+  is_live?: boolean;
 }
 
 export interface TokenIntelResponse {
@@ -154,6 +219,12 @@ export interface TokenIntelResponse {
     kind: string;
     volume_usd: number;
   }[];
+  on_chain_safety: MintSafety;
+  data?: {
+    price_is_live: boolean;
+    refreshed_at: string | null;
+    snapshot_at: string;
+  };
 }
 
 export interface TrendingCoin {
@@ -185,6 +256,7 @@ export async function fetchTokenIntel(mint: string): Promise<TokenIntelResponse>
 export async function fetchPools(cohort = "all"): Promise<{
   count: number;
   pools: PoolWithSpark[];
+  data?: { live_pools: number; refreshed_at: string | null; snapshot_at: string; mode: string };
 }> {
   const res = await fetch(`${API_BASE}/api/v1/pools?cohort=${encodeURIComponent(cohort)}`);
   if (!res.ok) throw new Error(`Pools HTTP ${res.status}`);
@@ -207,11 +279,7 @@ export async function runBacktest(payload: {
   return res.json();
 }
 
-export async function fetchBasis(tradeUSD: number): Promise<{
-  trade_size_usd: number;
-  count: number;
-  opportunities: BasisOpportunity[];
-}> {
+export async function fetchBasis(tradeUSD: number): Promise<BasisResponse> {
   const res = await fetch(`${API_BASE}/api/v1/basis?trade_usd=${encodeURIComponent(tradeUSD)}`);
   if (!res.ok) throw new Error(`Basis HTTP ${res.status}`);
   return res.json();
@@ -224,8 +292,12 @@ export async function fetchTelemetry(): Promise<TelemetryData> {
 }
 
 export async function triggerLiveSync(): Promise<{
-  synced_pools: number;
-  synced_candles: number;
+  ok: boolean;
+  live_pools_refreshed: number;
+  cohort_pools: number;
+  cohort_candles: number;
+  mints_verified_on_chain: number;
+  high_risk_mints: number;
   synced_at: string;
 }> {
   const res = await fetch(`${API_BASE}/api/v1/sync`, { method: "POST" });

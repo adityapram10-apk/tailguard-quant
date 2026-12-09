@@ -231,6 +231,15 @@ export function BasisScanner({ initialOpps, walletPubkey, onConnectWallet }: Pro
                     <div className="text-[11px] text-[#808a9d]">
                       {o.solana_dex} · TVL ${(o.reserve_usd / 1e6).toFixed(2)}M
                     </div>
+                    {o.quote_outlier && (
+                      <div
+                        className="mt-1 inline-flex items-center gap-1 rounded bg-amber-400/15 text-amber-300 px-1.5 py-0.5 text-[9px] font-bold"
+                        title={o.execution_blocked_reason || ""}
+                      >
+                        <AlertTriangle className="w-2.5 h-2.5" />
+                        BROKEN QUOTE · {o.deviation_from_consensus_bps.toFixed(0)} BPS OFF MEDIAN
+                      </div>
+                    )}
                   </td>
                   <td className="py-3.5 px-3 text-right font-semibold text-white">
                     <div className="inline-flex items-center gap-1">

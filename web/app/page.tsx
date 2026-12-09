@@ -77,7 +77,13 @@ export default function HomePage() {
 
   const distressedPools = pools.filter((p) => p.status !== "active");
   const rwaPools = pools.filter((p) => p.asset_class === "tokenized_rwa");
-  const topBasis = basisOpps.slice(0, 3);
+  // The headline card must never advertise a spread the scanner itself vetoes:
+  // executable edges lead, and anything vetoed is shown carrying its verdict.
+  const topBasis = [
+    ...basisOpps.filter((o) => o.executable),
+    ...basisOpps.filter((o) => !o.executable),
+  ].slice(0, 3);
+  const executableCount = basisOpps.filter((o) => o.executable).length;
   const totalVol24h = pools.reduce((acc, p) => acc + p.volume_24h_usd, 0);
 
   return (
@@ -234,6 +240,14 @@ export default function HomePage() {
                 <span className="inline-flex items-center gap-1.5 text-sm font-bold text-white">
                   <Flame className="w-4 h-4 text-amber-400" /> Top Cross-Venue Basis
                 </span>
+                <span
+                  className={`text-[10px] font-bold rounded-full px-2 py-0.5 ${
+                    executableCount > 0 ? "bg-[#16c784]/15 text-[#16c784]" : "bg-[#222531] text-[#9aa4bb]"
+                  }`}
+                  title="Spreads that survived slippage, on-chain mint forensics and the cross-pool quote guard"
+                >
+                  {executableCount} executable
+                </span>
                 <button
                   onClick={() => setView("basis")}
                   className="text-xs font-semibold text-[#6188ff] hover:underline cursor-pointer"
@@ -248,14 +262,28 @@ export default function HomePage() {
                     onClick={() => setView("basis")}
                     className="flex items-center justify-between hover:bg-[#1e2130] rounded-lg px-2 py-1 -mx-2 cursor-pointer"
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <span className="text-[#808a9d] w-3">{i + 1}</span>
                       <span className="font-bold text-white">{o.symbol}</span>
                       <span className="text-[11px] text-[#808a9d]">{o.solana_dex}</span>
+                      {!o.executable && (
+                        <span
+                          className={`text-[9px] font-bold rounded px-1.5 py-0.5 shrink-0 ${
+                            o.quote_outlier ? "bg-amber-400/15 text-amber-300" : "bg-[#ea3943]/15 text-[#ff6b75]"
+                          }`}
+                          title={o.execution_blocked_reason || ""}
+                        >
+                          {o.quote_outlier ? "BROKEN QUOTE" : "VETOED"}
+                        </span>
+                      )}
                     </div>
                     <span
-                      className={`font-bold ${
-                        o.net_bps > 0 ? "text-[#16c784]" : "text-[#ea3943]"
+                      className={`font-bold shrink-0 ${
+                        !o.executable
+                          ? "text-[#808a9d] line-through"
+                          : o.net_bps > 0
+                          ? "text-[#16c784]"
+                          : "text-[#ea3943]"
                       }`}
                     >
                       {o.net_bps > 0 ? "+" : ""}

@@ -7,6 +7,48 @@ Built for **Long Tail: A CoinGecko API Hackathon on Solana (Track 3 — Trading 
 
 ---
 
+| | |
+|---|---|
+| **Live demo** | **[tailguard-quant.vercel.app](https://tailguard-quant.vercel.app/)** — no install, no credentials |
+| **Demo video (2:50)** | _paste your YouTube / Loom link here before submitting_ |
+| **Repo** | [github.com/adityapram10-apk/tailguard-quant](https://github.com/adityapram10-apk/tailguard-quant) |
+| **Run locally** | `docker compose up --build` — see [Quick Start](#quick-start-1-command-for-judges) |
+
+### Built during the hackathon
+
+TailGuard Quant was started from an empty repository on **6 December 2026**, inside the 1–15 December
+build window. Every line in this repository was written during the hackathon; there is no
+pre-existing codebase. `git log --reverse` shows the first commit.
+
+---
+
+## Screenshots
+
+**Survivorship backtester — the same strategy, with and without the pools that died.**
+The naive pass sees only survivors; the true pass carries the rugged cohort, and the forensic trade
+ledger names every casualty.
+
+![Survivorship backtester with forensic rug-casualty ledger](docs/screenshots/01-survivorship-backtester.png)
+
+**Solana Mainnet mint forensics — the panel that decides whether a spread may execute.**
+Authority state and Token-2022 extensions read live from mainnet, never inferred from market data.
+
+![Solana Mainnet mint forensics panel showing Token-2022 issuer control](docs/screenshots/02-mint-forensics.png)
+
+**Cross-venue basis scanner — three independent vetoes.**
+A broken venue quote, a non-SAFE mint and an unverified mint each block execution on their own, and
+each row states which gate it failed.
+
+![Cross-venue basis scanner showing vetoed spreads](docs/screenshots/03-basis-scanner-vetoes.png)
+
+**Fail-closed telemetry — the terminal reports its own integrity.**
+Which layer is live, which is frozen by design, which RPC answered, and how many mints came back
+SAFE / CAUTION / HIGH_RISK / UNVERIFIED.
+
+![Fail-closed telemetry and live spot layer](docs/screenshots/04-fail-closed-telemetry.png)
+
+---
+
 ## Why TailGuard Quant?
 
 1. **Exposes Survivorship Bias in Solana Long-Tail Strategies:**  
@@ -53,6 +95,82 @@ The frozen layer is a feature, not staleness — and `/api/v1/telemetry` says so
 (`live.cohort_frozen_by_design: true`), alongside the live refresh timestamp, the RPC endpoint in
 use, and how many mints came back SAFE / CAUTION / HIGH_RISK / UNVERIFIED.
 
+## How CoinGecko API is used
+
+CoinGecko Analyst data is not decoration here — it is the substrate the whole product computes on.
+Remove it and there is no cohort, no reference price and no basis.
+
+**1. It builds the point-in-time cohort the backtest depends on.**
+`/onchain/pools/megafilter` selects the Solana long-tail universe *including distressed pools*, and
+`/onchain/.../ohlcv/hour?include_empty_intervals=true` pulls 168 hours of history for every member.
+`include_empty_intervals` is the load-bearing parameter: it is what returns the hours after a pool
+collapsed, instead of silently omitting them. Those empty intervals are exactly the rug casualties a
+survivors-only backtest never sees, and they are what makes the second pass survivorship-free.
+
+**2. It prices both sides of every spread.**
+The Solana leg is the live pool price from `/onchain/networks/solana/pools/multi/{addresses}`
+(45s TTL, refreshed per request). The reference leg is a global cross-venue VWAP from
+`/simple/price`, falling back to trust-filtered `/coins/{id}/tickers` — stale, red-flagged and
+low-volume tickers are discarded before they can move a reference. The basis is the difference,
+net of modelled AMM depth slippage.
+
+**3. It detects broken venue quotes.**
+For any asset quoted by three or more Solana pools, the cross-pool median comes from the same
+multi-pool endpoint. Any venue more than 150 bps from that median is rejected as a broken quote
+rather than reported as alpha.
+
+**4. It supplies the token intelligence layer.**
+`top_holders` (whale concentration), `top_traders` (smart-money realized PnL), `trades` (live
+buy/sell tape), `tokens/{address}/info` (`gt_score`, `coingecko_coin_id`), `search/trending`
+(market pulse) and `wallets/{address}/pnl` (wallet risk audit) feed the intel drawer and the
+position-size recommendation.
+
+**5. It reports its own quota.** `/key` drives the live Analyst quota readout in telemetry.
+
+The key is read from `COINGECKO_API_KEY` **server-side only** and sent as `x-cg-pro-api-key`. It is
+never exposed to the browser, never logged, and never serialised into any API payload — there is a
+dedicated regression test for that (`TestTelemetryHandler_NeverExposesAPIKey`), and the live
+integrity harness re-checks it against production on every run. Every surface that displays
+CoinGecko-derived data carries the required attribution, which is also asserted in tests.
+
+See [the full endpoint list](#coingecko-analyst-endpoints-integrated-13-endpoints) for the exact
+routes.
+
+---
+
+## How Solana is used
+
+Solana is not a logo on this project; it is where the risk is measured and where execution happens.
+
+**1. Mainnet mint forensics decide whether a trade may execute at all.**
+Every tracked mint is read live from Solana Mainnet JSON-RPC via `getMultipleAccounts` with
+`jsonParsed` encoding. TailGuard parses the raw account itself, distinguishing SPL Token from
+Token-2022 by owner program, and reads mint authority, freeze authority and the Token-2022
+extension set. Six extensions are treated as issuer control: `permanentDelegate`, `transferHook`,
+`pausableConfig`, `transferFeeConfig`, `defaultAccountState`, `confidentialTransferMint`. The
+contract is **fail-closed**: a spread is executable only when mainnet positively confirmed both
+authorities revoked and no issuer-control extension present. An RPC that does not answer yields
+`UNVERIFIED`, and `UNVERIFIED` is vetoed — never painted green.
+
+**2. On-chain state, not market data, drives the verdict.**
+This distinction is the point of the project. A price feed cannot tell you that an issuer can freeze
+your token account; only the mint account can. That is why every Solana tokenized equity we track
+(`NVDAx`, `TSLAx`, `AAPLx`, `SPYx`) is reported as *custodial by design* rather than risk-free
+basis — mainnet shows the issuer retains mint, freeze, permanent-delegate, pausable and
+transfer-hook control.
+
+**3. Execution is non-custodial.**
+Trades are built as **Jupiter v6** unsigned swap transactions (`/quote` + `/swap`) and handed to
+Phantom or Solflare for signing. TailGuard never holds keys, never signs, and never takes custody.
+
+**4. Solana Actions and Blinks.**
+The terminal serves a valid `actions.json` routing rule and `/api/actions/trade/{pool}` Action
+endpoints, so any spread can be shared as a Blink. The Blink carries the same safety disclosure the
+terminal shows, so the risk verdict travels with the link into the wallet prompt — a `HIGH_RISK` or
+`UNVERIFIED` mint says so in the wallet, not just on our page.
+
+---
+
 ## Architecture
 
 - **Go 1.23+ Quant & API Engine (`cmd/server`):** Zero-bloat, race-tested HTTP server, rate-limited CoinGecko Analyst client (`x-cg-pro-api-key` strictly server-side), dual-pass backtester, basis calculator, Solana RPC inspector, Jupiter v6 swap builder, and Solana Actions endpoints.
@@ -60,7 +178,7 @@ use, and how many mints came back SAFE / CAUTION / HIGH_RISK / UNVERIFIED.
 - **Valkey (`8-alpine`):** Low-latency TTL cache protecting CoinGecko API call quotas.
 - **Next.js 15 Terminal (`web/`):** Institutional dark quant interface with dual equity curve comparison, forensic rug-casualty trade log, live basis scanner, wallet PnL lookup, and 1-click Solana Blink copy.
 
-### CoinGecko Analyst Endpoints Integrated (11 Endpoints)
+### CoinGecko Analyst endpoints integrated (13 endpoints)
 - `GET /api/v3/onchain/pools/megafilter` (active + distressed Solana long-tail cohorts)
 - `GET /api/v3/onchain/search/pools` (Solana Tokenized Stocks & Gold RWAs: `TSLAx`, `NVDAx`, `AAPLx`, `SPYx`, `XAUT`, `PAXG`)
 - `GET /api/v3/onchain/networks/solana/pools/{address}/ohlcv/hour?include_empty_intervals=true`

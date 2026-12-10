@@ -202,6 +202,19 @@ export function BasisScanner({ initialOpps, walletPubkey, onConnectWallet }: Pro
         </div>
       )}
 
+      {meta && meta.executable === 0 && list.length > 0 && (
+        <div className="rounded-xl border border-[#222531] bg-[#171924] px-4 py-3 text-xs leading-relaxed text-[#9aa4bb]">
+          <span className="font-semibold text-[#e6e9f0]">
+            No spread on the tape clears every gate right now — and that is the finding, not a fault.
+          </span>{" "}
+          Each row below carries the gate it failed: a venue quoting far from the cross-pool median
+          is a broken quote rather than an edge, a mint whose issuer still holds mint, freeze or
+          permanent-delegate control carries issuer risk rather than pure basis, and a mint Solana
+          Mainnet could not confirm stays unverified. A scanner that always has something to sell
+          you is the one worth distrusting.
+        </div>
+      )}
+
       {statusMsg && (
         <div className="rounded-xl border border-[#3861fb]/40 bg-[#3861fb]/10 px-4 py-2.5 text-xs text-[#b8c7ff]">
           {statusMsg}

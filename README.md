@@ -10,7 +10,7 @@ Built for **Long Tail: A CoinGecko API Hackathon on Solana (Track 3 — Trading 
 | | |
 |---|---|
 | **Live demo** | **[tailguard-quant.vercel.app](https://tailguard-quant.vercel.app/)** — no install, no credentials |
-| **Demo video (2:50)** | _paste your YouTube / Loom link here before submitting_ |
+| **Demo video (2:51)** | **[youtu.be/KBszu8ErDGM](https://youtu.be/KBszu8ErDGM)** — narrated walkthrough, no signup |
 | **Repo** | [github.com/adityapram10-apk/tailguard-quant](https://github.com/adityapram10-apk/tailguard-quant) |
 | **Run locally** | `docker compose up --build` — see [Quick Start](#quick-start-1-command-for-judges) |
 
